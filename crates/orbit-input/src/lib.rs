@@ -24,7 +24,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::injection::{Injecteur, Sortie};
-use crate::paquets::{Paquet, seq_plus_recent};
+use crate::paquets::{Paquet, seq_acceptable};
 
 /// Silence du portable au-delà duquel tout est relâché.
 const DELAI_SILENCE: Duration = Duration::from_millis(500);
@@ -153,13 +153,13 @@ fn boucle<S: Sortie>(
         dernier_paquet = Some(Instant::now());
         match paquet {
             Paquet::Pad { seq, etat } => {
-                if seq_pad.is_none_or(|ancien| seq_plus_recent(seq, ancien)) {
+                if seq_pad.is_none_or(|ancien| seq_acceptable(seq, ancien)) {
                     seq_pad = Some(seq);
                     injecteur.appliquer_pad(&etat);
                 }
             }
             Paquet::Km { seq, etat } => {
-                if seq_km.is_none_or(|ancien| seq_plus_recent(seq, ancien)) {
+                if seq_km.is_none_or(|ancien| seq_acceptable(seq, ancien)) {
                     seq_km = Some(seq);
                     injecteur.appliquer_km(&etat);
                 }

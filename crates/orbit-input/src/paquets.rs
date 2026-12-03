@@ -97,6 +97,18 @@ pub fn seq_plus_recent(a: u32, b: u32) -> bool {
     a != b && a.wrapping_sub(b) < 0x8000_0000
 }
 
+/// Recul de `seq` au-delà duquel on considère que l'émetteur a redémarré (il repart de 1)
+/// plutôt qu'un paquet arrivé en retard : à 250 Hz, 1000 paquets = 4 s, bien plus que tout
+/// désordre réseau réel.
+const RECUL_REDEMARRAGE: u32 = 1000;
+
+/// Vrai si le paquet `seq` doit être appliqué après `ancien` : plus récent, ou recul si grand
+/// qu'il ne peut venir que d'un player relancé (sinon ce dernier serait ignoré tant que
+/// l'ancien numéro n'est pas rattrapé).
+pub fn seq_acceptable(seq: u32, ancien: u32) -> bool {
+    seq_plus_recent(seq, ancien) || ancien.wrapping_sub(seq) > RECUL_REDEMARRAGE
+}
+
 /// Différence signée entre deux compteurs cumulés 32 bits.
 pub fn delta32(nouveau: u32, ancien: u32) -> i32 {
     nouveau.wrapping_sub(ancien) as i32
@@ -160,6 +172,10 @@ mod tests {
         assert!(!seq_plus_recent(5, 5));
         assert!(seq_plus_recent(3, u32::MAX - 2)); // rebouclage
         assert_eq!(delta32(1, u32::MAX), 2);
+        // Retard réseau : ignoré. Player relancé (seq repart de 1) : accepté.
+        assert!(!seq_acceptable(99, 100));
+        assert!(seq_acceptable(1, 190_000));
+        assert!(seq_acceptable(101, 100));
         assert_eq!(delta32(u32::MAX, 1), -2);
     }
 }
