@@ -2,6 +2,8 @@
 # voir PROTOCOL.md) vivent dans crates/. Les profils ci-dessous s'appliquent à tout le workspace.
 [workspace]
 members = ["crates/*"]
+# Coque Tauri de l'interface : projet Cargo à part (elle a son propre Cargo.lock).
+exclude = ["orbit/src-tauri"]
 
 [package]
 name = "orbit-player"
