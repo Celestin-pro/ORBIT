@@ -41,6 +41,13 @@ target\release\orbit-sender.exe --client 192.168.1.72 --bitrate-mbps 12 --fec-pe
 target\release\orbit-player.exe --host 192.168.1.107 --transport orbit
 ```
 
+Par défaut, l'émetteur utilise son **moteur intégré** (`--engine integrated`) : capture DXGI,
+conversion NV12 et mise à l'échelle sur le GPU, encodage NVENC par les DLL FFmpeg LGPL
+(`avcodec-62.dll`, `avutil-60.dll`, `swresample-6.dll`, à placer à côté de l'exe), sans
+ffmpeg.exe. Il produit une image clé dès que le portable en demande une, baisse le débit quand
+le Wi-Fi perd des paquets puis le remonte lentement jusqu'à `--bitrate-mbps`, et dessine le
+pointeur de la souris. `--engine ffmpeg` revient à l'ancien moteur (ffmpeg CLI).
+
 L'émetteur n'envoie rien tant qu'il n'a pas reçu le premier HELLO du player : l'ordre de
 lancement n'a pas d'importance. Options propres à ce transport : `--feedback-port 5003`,
 `--on-loss freeze|show` (image figée ou artefacts après une perte, jusqu'à l'image clé
@@ -57,7 +64,7 @@ Pour développer sans le PC fixe, tout sur le portable (mire, encodeur Intel) :
 
 ```powershell
 cargo run --release -- --host 127.0.0.1 --transport orbit
-cargo run --release -p orbit-sender -- --client 127.0.0.1 --source test --encoder qsv
+cargo run --release -p orbit-sender -- --client 127.0.0.1 --engine ffmpeg --source test --encoder qsv
 ```
 
 En OVP, l'overlay F3 ajoute : images ok / réparées par la FEC / perdues / en retard par

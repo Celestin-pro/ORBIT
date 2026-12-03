@@ -61,6 +61,22 @@ compteurs! {
     fb_frames_lost,
     fb_shards_received,
     fb_shards_lost,
+    /// Moteur intégré : images capturées (écran modifié).
+    eng_captured,
+    /// Images encodées (paquets sortis de NVENC).
+    eng_encoded,
+    /// Images réencodées faute de changement à l'écran.
+    eng_repeated,
+    /// IDR forcées (demande du portable, reprise, secours).
+    eng_forced_idr,
+    /// Duplication de bureau relancée.
+    eng_restarts,
+    eng_errors,
+    eng_encode_sum_us,
+    eng_encode_max_us,
+    /// Capture → fin d'encodage.
+    eng_latency_sum_us,
+    eng_latency_n,
 }
 
 /// Valeurs « courantes » (pas des sommes) : écrites telles quelles, jamais remises à zéro.
@@ -68,6 +84,8 @@ compteurs! {
 pub struct Gauges {
     pub fb_jitter_us: AtomicU64,
     pub fb_last_frame_id: AtomicU64,
+    /// Moteur intégré : débit d'encodage courant (débit adaptatif).
+    pub eng_bitrate_bps: AtomicU64,
 }
 
 impl Counters {
@@ -124,6 +142,41 @@ pub fn summary_line(etat: &str, s: &Snapshot, jitter_us: u64, secondes: f64) -> 
         jitter_us,
         s.fb_keyframe_requests,
         s.fb_rejected,
+    ) + &engine_part(s)
+}
+
+/// Comme [`summary_line`], avec le débit d'encodage courant du moteur intégré.
+pub fn summary_line_with_bitrate(
+    etat: &str,
+    s: &Snapshot,
+    jitter_us: u64,
+    secondes: f64,
+    bitrate_bps: u64,
+) -> String {
+    let l = summary_line(etat, s, jitter_us, secondes);
+    if bitrate_bps == 0 {
+        return l;
+    }
+    format!("{l} | débit encodeur {:.1} Mbit/s", bitrate_bps as f64 / 1e6)
+}
+
+/// Partie « moteur intégré » du résumé (vide avec le moteur ffmpeg).
+fn engine_part(s: &Snapshot) -> String {
+    if s.eng_encoded == 0 && s.eng_captured == 0 && s.eng_restarts == 0 {
+        return String::new();
+    }
+    format!(
+        " | moteur : capturées {} encodées {} répétées {} IDR forcées {} relances {} erreurs {} \
+         | encodage moy {:.1} ms max {:.1} | capture→encodé moy {:.1} ms",
+        s.eng_captured,
+        s.eng_encoded,
+        s.eng_repeated,
+        s.eng_forced_idr,
+        s.eng_restarts,
+        s.eng_errors,
+        mean(s.eng_encode_sum_us, s.eng_encoded) as f64 / 1000.0,
+        s.eng_encode_max_us as f64 / 1000.0,
+        mean(s.eng_latency_sum_us, s.eng_latency_n) as f64 / 1000.0,
     )
 }
 
@@ -149,5 +202,10 @@ mod tests {
         assert!(l.contains("images 60/0"));
         assert!(l.contains("20.0 Mbit/s"));
         assert!(l.contains("gigue 300 µs"));
+        assert!(!l.contains("moteur"));
+        let s = Snapshot { eng_encoded: 60, eng_encode_sum_us: 120_000, ..Default::default() };
+        let l = summary_line("actif", &s, 0, 1.0);
+        assert!(l.contains("moteur : capturées 0 encodées 60"));
+        assert!(l.contains("encodage moy 2.0 ms"));
     }
 }

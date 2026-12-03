@@ -16,11 +16,27 @@ ctrlc = "3.4"
 env_logger = "0.11"
 log = "0.4"
 
-# Timer haute résolution et priorité du thread d'envoi (src/timer.rs, seul module unsafe).
+# Moteur intégré (src/integrated/, Windows seulement) : encodeur NVENC de libavcodec, lié aux
+# DLL FFmpeg LGPL (mêmes bindings et même version que le player, FFMPEG_DIR).
+[target.'cfg(windows)'.dependencies.ffmpeg-sys-next]
+version = "8.1"
+default-features = false
+features = ["avcodec"]
+
+# Timer haute résolution et priorité du thread d'envoi (src/timer.rs) ; capture DXGI,
+# conversion de couleurs et mise à l'échelle Direct3D 11 (src/integrated/).
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
     "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    # D3DCompile : shaders du pointeur de souris (d3dcompiler_47.dll, présent sous Windows 10+).
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    # DXGI_OUTPUT_DESC contient un HMONITOR.
+    "Win32_Graphics_Gdi",
     "Win32_Media",
     "Win32_Security",
     "Win32_System_Threading",

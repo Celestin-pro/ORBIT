@@ -622,6 +622,7 @@ dependencies = [
  "crossbeam-channel",
  "ctrlc",
  "env_logger",
+ "ffmpeg-sys-next",
  "log",
  "orbit-protocol",
  "windows",
