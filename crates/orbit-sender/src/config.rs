@@ -27,16 +27,32 @@ pub struct Config {
     #[arg(long, default_value_t = 60)]
     pub fps: u32,
 
-    #[arg(long, default_value_t = 20.0)]
+    /// Débit vidéo. 12 Mbit/s (+ FEC) reste sous le plafond mesuré du Wi-Fi 2,4 GHz du
+    /// portable (~16-19 Mbit/s) ; au-delà, les pertes en rafale gèlent l'image en jeu.
+    #[arg(long, default_value_t = 12.0)]
     pub bitrate_mbps: f64,
 
     /// Résolution de sortie : `LxH` (ex. 1920x1080) ou `native`.
     #[arg(long, default_value = "1920x1080")]
     pub scale: String,
 
-    /// Intervalle entre images clés, en secondes.
+    /// Intervalle entre images clés, en secondes. Avec le rafraîchissement intra (défaut en
+    /// NVENC), c'est seulement l'image IDR de secours, rare.
     #[arg(long, default_value_t = 1.0)]
     pub keyframe_interval_s: f64,
+
+    /// Désactive le rafraîchissement intra de NVENC et revient aux images clés périodiques.
+    #[arg(long)]
+    pub no_intra_refresh: bool,
+
+    /// Durée d'une vague de rafraîchissement intra, en secondes : après une perte, l'image est
+    /// entièrement réparée en au plus ~2 vagues.
+    #[arg(long, default_value_t = 0.5)]
+    pub intra_refresh_period_s: f64,
+
+    /// Avec le rafraîchissement intra : intervalle des images IDR de secours, en secondes.
+    #[arg(long, default_value_t = 10.0)]
+    pub safety_idr_interval_s: f64,
 
     /// Pourcentage de parité FEC (0 = aucune parité).
     #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(0..=100))]
@@ -125,6 +141,11 @@ pub enum EncoderArg {
 }
 
 impl Config {
+    /// Vrai si l'encodage se fait en rafraîchissement intra (NVENC seulement).
+    pub fn intra_refresh(&self) -> bool {
+        self.encoder == EncoderArg::Nvenc && !self.no_intra_refresh
+    }
+
     /// Résolution demandée, `None` pour `native`.
     pub fn scale_size(&self) -> anyhow::Result<Option<(u32, u32)>> {
         parse_scale(&self.scale)

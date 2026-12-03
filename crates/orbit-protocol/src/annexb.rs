@@ -5,8 +5,15 @@
 //! - Une nouvelle image commence à chaque délimiteur d'unité d'accès (AUD : NAL 9 en H.264,
 //!   35 en HEVC). Le `zero_byte` d'un code de démarrage de 4 octets (`00 00 00 01`) appartient à
 //!   l'image suivante.
-//! - Une image est « clé » si elle contient une tranche IDR (NAL 5 en H.264) ou IRAP
-//!   (NAL 16 à 21 en HEVC).
+//! - Une image est « clé » (point d'entrée du flux) si elle contient une tranche IDR (NAL 5 en
+//!   H.264) ou IRAP (NAL 16 à 21 en HEVC), **ou** un SEI « recovery point » (type 6) : c'est
+//!   ainsi que NVENC marque le début de chaque vague de rafraîchissement intra
+//!   (`-intra-refresh 1`), où il n'y a plus d'image IDR périodique. Le décodeur peut démarrer
+//!   (ou repartir après une perte) sur un tel point : FFmpeg n'affiche alors les images
+//!   qu'une fois la vague terminée.
+//! - NVENC ne répète SPS/PPS(/VPS) que devant les IDR : le découpeur garde les derniers vus
+//!   et les insère devant chaque point de reprise qui n'en a pas, pour que tout point
+//!   d'entrée se suffise à lui-même (le portable peut rejoindre le flux en cours de route).
 //!
 //! **Latence** : en Annex B, la fin d'une image n'est connue qu'à l'arrivée de l'AUD suivant,
 //! soit une image plus tard (16,7 ms à 60 i/s). L'émetteur appelle donc
@@ -35,6 +42,8 @@ pub struct SplitterStats {
     pub early_cut_mismatch: u64,
     /// Images trop grandes (> 16 Mio), jetées.
     pub oversized: u64,
+    /// Points de reprise intra-refresh (SEI recovery point, sans IDR) traités comme clés.
+    pub recovery_points: u64,
 }
 
 /// Découpeur incrémental.
@@ -49,6 +58,8 @@ pub struct AnnexBSplitter {
     keyframe: bool,
     /// La dernière image a été coupée sur silence : la prochaine NAL doit être un AUD.
     early_cut_pending: bool,
+    /// Derniers SPS/PPS(/VPS) vus, avec leurs codes de démarrage.
+    parameter_sets: Vec<u8>,
     stats: SplitterStats,
 }
 
@@ -62,6 +73,7 @@ impl AnnexBSplitter {
             has_vcl: false,
             keyframe: false,
             early_cut_pending: false,
+            parameter_sets: Vec::new(),
             stats: SplitterStats::default(),
         }
     }
@@ -136,9 +148,30 @@ impl AnnexBSplitter {
         out.pop()
     }
 
-    fn emit(&mut self, data: Vec<u8>, out: &mut Vec<AccessUnit>) {
+    fn emit(&mut self, mut data: Vec<u8>, out: &mut Vec<AccessUnit>) {
         if !data.is_empty() {
-            out.push(AccessUnit { data, keyframe: self.keyframe });
+            let mut keyframe = self.keyframe;
+            if keyframe {
+                let jeux = parameter_sets(self.codec, &data);
+                if !jeux.is_empty() {
+                    self.parameter_sets = jeux;
+                }
+            } else if has_recovery_point(self.codec, &data) {
+                // Point de reprise intra-refresh. Sans SPS/PPS connus, il est inutilisable
+                // pour démarrer : il reste alors une image ordinaire.
+                let jeux = parameter_sets(self.codec, &data);
+                if !jeux.is_empty() {
+                    self.parameter_sets = jeux;
+                    keyframe = true;
+                } else if !self.parameter_sets.is_empty() {
+                    insert_after_aud(self.codec, &mut data, &self.parameter_sets);
+                    keyframe = true;
+                }
+                if keyframe {
+                    self.stats.recovery_points += 1;
+                }
+            }
+            out.push(AccessUnit { data, keyframe });
             self.stats.units += 1;
         }
         self.reset_unit();
@@ -181,17 +214,32 @@ impl AnnexBSplitter {
     }
 
     fn nal_type(&self, entete: u8) -> u8 {
-        match self.codec {
-            Codec::H264 => entete & 0x1F,
-            Codec::Hevc => (entete >> 1) & 0x3F,
-        }
+        nal_type(self.codec, entete)
     }
 
     fn is_aud(&self, nal: u8) -> bool {
-        match self.codec {
-            Codec::H264 => nal == 9,
-            Codec::Hevc => nal == 35,
-        }
+        is_aud(self.codec, nal)
+    }
+}
+
+fn nal_type(codec: Codec, entete: u8) -> u8 {
+    match codec {
+        Codec::H264 => entete & 0x1F,
+        Codec::Hevc => (entete >> 1) & 0x3F,
+    }
+}
+
+fn is_aud(codec: Codec, nal: u8) -> bool {
+    match codec {
+        Codec::H264 => nal == 9,
+        Codec::Hevc => nal == 35,
+    }
+}
+
+fn is_vcl(codec: Codec, nal: u8) -> bool {
+    match codec {
+        Codec::H264 => (1..=5).contains(&nal),
+        Codec::Hevc => nal <= 31,
     }
 }
 
@@ -200,27 +248,123 @@ fn find_start_code(b: &[u8]) -> Option<usize> {
     b.windows(3).position(|w| w == [0, 0, 1])
 }
 
-/// Extrait les jeux de paramètres (SPS/PPS, et VPS en HEVC) d'une image Annex B, avec leurs
-/// codes de démarrage, dans l'ordre. Sert au récepteur pour configurer le décodeur.
-pub fn parameter_sets(codec: Codec, data: &[u8]) -> Vec<u8> {
-    let mut sortie = Vec::new();
+/// Découpe une image Annex B en NAL : (début de l'en-tête, fin de la charge utile), sans les
+/// zéros de fin (zero_byte du code suivant, trailing_zero_8bits).
+fn nal_spans(data: &[u8]) -> Vec<(usize, usize)> {
     let mut debuts = Vec::new();
     let mut i = 0;
     while let Some(rel) = find_start_code(&data[i..]) {
         debuts.push(i + rel + 3);
         i += rel + 3;
     }
+    let mut spans = Vec::with_capacity(debuts.len());
     for (k, &debut) in debuts.iter().enumerate() {
-        let Some(&entete) = data.get(debut) else { continue };
-        let fin = debuts.get(k + 1).map(|&f| f - 3).unwrap_or(data.len());
-        // Retirer les zéros de fin (zero_byte du code suivant, trailing_zero_8bits).
-        let mut fin = fin.max(debut);
+        let fin = debuts.get(k + 1).map(|&f| f - 3).unwrap_or(data.len()).max(debut);
+        let mut fin = fin;
         while fin > debut && data[fin - 1] == 0 {
             fin -= 1;
         }
+        spans.push((debut, fin));
+    }
+    spans
+}
+
+/// Vrai si l'image contient un SEI « recovery point » (payloadType 6) avant sa première
+/// tranche. NVENC en place un au début de chaque vague de rafraîchissement intra.
+pub fn has_recovery_point(codec: Codec, data: &[u8]) -> bool {
+    let (type_sei, taille_entete) = match codec {
+        Codec::H264 => (6, 1),
+        Codec::Hevc => (39, 2), // SEI préfixe
+    };
+    for (debut, fin) in nal_spans(data) {
+        let Some(&entete) = data.get(debut) else { continue };
+        let nal = nal_type(codec, entete);
+        if is_vcl(codec, nal) {
+            return false; // les SEI utiles précèdent les tranches
+        }
+        if nal == type_sei && debut + taille_entete <= fin {
+            let rbsp = sans_emulation(&data[debut + taille_entete..fin]);
+            if sei_types(&rbsp).contains(&6) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Retire les octets d'émulation (`00 00 03` -> `00 00`) d'une charge utile de NAL.
+fn sans_emulation(b: &[u8]) -> Vec<u8> {
+    let mut sortie = Vec::with_capacity(b.len());
+    let mut zeros = 0;
+    for &octet in b {
+        if zeros >= 2 && octet == 3 {
+            zeros = 0;
+            continue;
+        }
+        zeros = if octet == 0 { zeros + 1 } else { 0 };
+        sortie.push(octet);
+    }
+    sortie
+}
+
+/// Types des messages d'une NAL SEI (RBSP sans en-tête). Chaque message : type puis taille,
+/// codés chacun comme une suite d'octets 0xFF (+255) terminée par un octet < 0xFF.
+fn sei_types(rbsp: &[u8]) -> Vec<u32> {
+    let mut types = Vec::new();
+    let mut i = 0;
+    // Il reste au moins un message tant qu'on n'est pas sur le dernier octet (0x80, fin de RBSP).
+    while i + 1 < rbsp.len() {
+        let Some((type_message, apres)) = lire_valeur_sei(rbsp, i) else { break };
+        let Some((taille, apres)) = lire_valeur_sei(rbsp, apres) else { break };
+        types.push(type_message);
+        i = apres + taille as usize;
+    }
+    types
+}
+
+fn lire_valeur_sei(b: &[u8], mut i: usize) -> Option<(u32, usize)> {
+    let mut valeur = 0u32;
+    loop {
+        let octet = *b.get(i)?;
+        i += 1;
+        valeur = valeur.checked_add(u32::from(octet))?;
+        if octet != 0xFF {
+            return Some((valeur, i));
+        }
+    }
+}
+
+/// Insère `jeux` (SPS/PPS avec codes de démarrage) juste après l'AUD de tête, ou au début de
+/// l'image s'il n'y en a pas.
+fn insert_after_aud(codec: Codec, data: &mut Vec<u8>, jeux: &[u8]) {
+    let spans = nal_spans(data);
+    let position = match spans.first() {
+        Some(&(debut, _))
+            if data.get(debut).is_some_and(|&e| is_aud(codec, nal_type(codec, e))) =>
+        {
+            // Début du code de démarrage de la NAL suivante (zero_byte compris).
+            match spans.get(1) {
+                Some(&(suivante, _)) => {
+                    let p = suivante - 3;
+                    if p > 0 && data[p - 1] == 0 { p - 1 } else { p }
+                }
+                None => data.len(),
+            }
+        }
+        _ => 0,
+    };
+    data.splice(position..position, jeux.iter().copied());
+}
+
+/// Extrait les jeux de paramètres (SPS/PPS, et VPS en HEVC) d'une image Annex B, avec leurs
+/// codes de démarrage, dans l'ordre. Sert au récepteur pour configurer le décodeur.
+pub fn parameter_sets(codec: Codec, data: &[u8]) -> Vec<u8> {
+    let mut sortie = Vec::new();
+    for (debut, fin) in nal_spans(data) {
+        let Some(&entete) = data.get(debut) else { continue };
         let est_param = match codec {
-            Codec::H264 => matches!(entete & 0x1F, 7 | 8),
-            Codec::Hevc => matches!((entete >> 1) & 0x3F, 32..=34),
+            Codec::H264 => matches!(nal_type(codec, entete), 7 | 8),
+            Codec::Hevc => matches!(nal_type(codec, entete), 32..=34),
         };
         if est_param {
             sortie.extend_from_slice(&[0, 0, 0, 1]);
@@ -329,6 +473,52 @@ mod tests {
         assert!(out[0].keyframe && !out[1].keyframe);
         assert_eq!(out[0].data, i1);
         assert_eq!(parameter_sets(Codec::Hevc, &i1), vps);
+    }
+
+    /// SEI H.264 : un message 5 (user data, 3 octets dont un 00 00 03), puis un recovery
+    /// point (type 6, 2 octets), puis l'octet de fin.
+    const SEI_RP: &[u8] =
+        &[0, 0, 0, 1, 0x06, 0x05, 0x03, 0x00, 0x00, 0x03, 0x01, 0x06, 0x02, 0x9C, 0x80, 0x80];
+    const SEI_AUTRE: &[u8] = &[0, 0, 0, 1, 0x06, 0x05, 0x02, 0x11, 0x22, 0x80];
+
+    #[test]
+    fn detection_recovery_point() {
+        assert!(has_recovery_point(Codec::H264, &concat(&[AUD, SEI_RP, P])));
+        assert!(!has_recovery_point(Codec::H264, &concat(&[AUD, SEI_AUTRE, P])));
+        assert!(!has_recovery_point(Codec::H264, &concat(&[AUD, P])));
+        // Un SEI après la tranche ne compte pas.
+        assert!(!has_recovery_point(Codec::H264, &concat(&[AUD, P, SEI_RP])));
+        // HEVC : SEI préfixe (type 39), en-tête de 2 octets.
+        let sei_hevc: &[u8] = &[0, 0, 1, 0x4E, 0x01, 0x06, 0x01, 0x00, 0x80];
+        let trail: &[u8] = &[0, 0, 1, 0x02, 0x01, 0xD0];
+        assert!(has_recovery_point(Codec::Hevc, &concat(&[sei_hevc, trail])));
+    }
+
+    #[test]
+    fn intra_refresh_point_de_reprise_avec_jeux_inseres() {
+        // IDR initiale (avec SPS/PPS), images P, puis un point de reprise sans SPS/PPS.
+        let i1 = concat(&[AUD, SPS, PPS, IDR]);
+        let i2 = concat(&[AUD, P]);
+        let i3 = concat(&[AUD, SEI_RP, P]);
+        let mut s = AnnexBSplitter::new(Codec::H264);
+        let mut out = Vec::new();
+        s.push(&concat(&[&i1, &i2, &i3]), &mut out);
+        out.extend(s.finish());
+        assert_eq!(out.iter().map(|u| u.keyframe).collect::<Vec<_>>(), [true, false, true]);
+        assert_eq!(out[2].data, concat(&[AUD, SPS, PPS, SEI_RP, P]));
+        assert_eq!(parameter_sets(Codec::H264, &out[2].data), concat(&[SPS, PPS]));
+        assert_eq!(s.stats().recovery_points, 1);
+    }
+
+    #[test]
+    fn point_de_reprise_sans_jeux_connus() {
+        // Rien à insérer : l'image reste ordinaire (inutilisable pour démarrer).
+        let mut s = AnnexBSplitter::new(Codec::H264);
+        let mut out = Vec::new();
+        s.push(&concat(&[AUD, SEI_RP, P]), &mut out);
+        out.extend(s.finish());
+        assert!(!out[0].keyframe);
+        assert_eq!(s.stats().recovery_points, 0);
     }
 
     #[test]

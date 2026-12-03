@@ -36,7 +36,7 @@ les 250 ms, demande d'image clé après une image irrécupérable). L'émetteur 
 
 ```powershell
 # PC fixe (règle de pare-feu UDP 5003 entrante nécessaire) :
-target\release\orbit-sender.exe --client 192.168.1.72 --bitrate-mbps 15 --fec-percent 20
+target\release\orbit-sender.exe --client 192.168.1.72 --bitrate-mbps 12 --fec-percent 20
 # PC portable :
 target\release\orbit-player.exe --host 192.168.1.107 --transport orbit
 ```
@@ -46,6 +46,12 @@ lancement n'a pas d'importance. Options propres à ce transport : `--feedback-po
 `--on-loss freeze|show` (image figée ou artefacts après une perte, jusqu'à l'image clé
 suivante), `--frame-lost-timeout-ms 20`, `--simulate-loss <pct>` (jette des paquets à la
 réception pour éprouver la FEC).
+
+En NVENC, l'émetteur encode par défaut en **rafraîchissement intra** (`-intra-refresh 1`) : plus
+de grosses images clés périodiques, chaque image rafraîchit une bande de l'écran, et le début
+de chaque vague (toutes les 0,5 s) sert de point de reprise. Après une perte, l'image repart
+donc en moins d'une seconde au lieu d'attendre une image clé qu'un Wi-Fi saturé perd à son
+tour. `--no-intra-refresh` revient aux images clés périodiques (pour comparer).
 
 Pour développer sans le PC fixe, tout sur le portable (mire, encodeur Intel) :
 

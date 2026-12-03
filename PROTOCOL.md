@@ -43,6 +43,13 @@ entièrement testable), utilisée par `orbit-sender` et par `orbit-player`.
 Une **image** = une unité d'accès H.264/HEVC complète (Annex B, avec ses codes de démarrage),
 y compris SPS/PPS(/VPS) quand ils précèdent une image clé.
 
+**Image clé = point d'entrée du flux** : une image IDR/IRAP, ou une image qui porte un SEI
+« recovery point » (début d'une vague de rafraîchissement intra NVENC, `-intra-refresh 1`).
+Le sender insère les derniers SPS/PPS(/VPS) devant un tel point de reprise s'il n'en a pas :
+toute image clé permet donc de démarrer le décodeur. Après un point de reprise, FFmpeg
+n'affiche une image propre qu'une fois la vague terminée (décodeur neuf) ; sur un décodeur déjà
+lancé, la zone abîmée se répare au fil de la vague.
+
 1. `n = ceil(frame_len / SHARD_SIZE_MAX)` fragments de données au total.
 2. Parité d'un bloc de `d` fragments de données :
    - `fec_percent = 0` → **aucune parité** (`parity_shards = 0`, Reed-Solomon n'est pas appelé) ;
@@ -133,8 +140,11 @@ dont rien n'est arrivé, le nombre de fragments est inconnu).
 retour, et reprend au premier HELLO **à partir de la prochaine image clé**.
 
 Côté sender v1 (ffmpeg en ligne de commande) : une demande d'image clé ne peut pas être
-transmise à ffmpeg. Elle est **journalisée et comptée** ; le flux garde une image clé
-périodique (`--keyframe-interval`, 1 s par défaut). Quand le sender encodera lui-même (NVENC),
+transmise à ffmpeg. Elle est **journalisée et comptée**. En NVENC, le flux est encodé par
+défaut en **rafraîchissement intra** : un point de reprise toutes les
+`--intra-refresh-period-s` (0,5 s), plus une IDR de secours toutes les
+`--safety-idr-interval-s` (10 s). Avec `--no-intra-refresh` (ou un autre encodeur) : image
+clé périodique (`--keyframe-interval-s`, 1 s par défaut). Quand le sender encodera lui-même (NVENC),
 la demande forcera une image clé immédiate.
 
 ---
@@ -189,9 +199,10 @@ la demande forcera une image clé immédiate.
 ```
 orbit-sender --client <IP portable>
              [--port 5000] [--feedback-port 5003]
-             [--codec h264|hevc] [--fps 60] [--bitrate-mbps 20]
+             [--codec h264|hevc] [--fps 60] [--bitrate-mbps 12]
              [--scale 1920x1080 | --scale native]
              [--keyframe-interval-s 1] [--fec-percent 20] [--fec-min-parity 2]
+             [--no-intra-refresh] [--intra-refresh-period-s 0.5] [--safety-idr-interval-s 10]
              [--split silence|aud] [--split-silence-us 1000]
              [--pacing-factor 1.5] [--burst 4] [--no-pacing]
              [--source desktop|test]        test = mire testsrc2, pour développer sans capture
@@ -207,7 +218,9 @@ du timer, débordements (image terminée sans pacing), et les STATS reçues du p
 Commande ffmpeg lancée (source desktop, H.264) :
 `ffmpeg -hide_banner -loglevel warning -f lavfi -i ddagrab=framerate=<fps> [-vf hwdownload,format=bgra,scale=W:H,format=nv12]
  -c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 -delay 0 -bf 0 -rc cbr -b:v <B>M -maxrate <B>M
- -bufsize <2 images> -g <fps × keyframe_interval> -forced-idr 1 -aud 1 -flush_packets 1 -f h264 -`
+ -bufsize <2 images> -forced-idr 1 -aud 1 -intra-refresh 1 -g <fps × intra_refresh_period>
+ -force_key_frames expr:gte(t,n_forced*<safety_idr_interval>) -flush_packets 1 -f h264 -`
+(avec `--no-intra-refresh` : ni `-intra-refresh` ni `-force_key_frames`, et `-g <fps × keyframe_interval>`)
 (HEVC : `hevc_nvenc` et `-f hevc`). Les délimiteurs d'unité d'accès (`-aud 1`, NAL type 9 en H.264,
 35 en HEVC) servent à découper les images dans le flux stdout. Pour les encodeurs sans option
 `-aud` (`libopenh264`, `*_mf`, utilisés par `--source test` quand NVENC manque), le filtre

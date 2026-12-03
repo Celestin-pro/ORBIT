@@ -46,7 +46,11 @@ pub fn build_args(c: &Config) -> anyhow::Result<Vec<String>> {
 
     let hevc = c.codec == CodecArg::Hevc;
     let b = c.bitrate_mbps;
-    let gop = ((f64::from(c.fps) * c.keyframe_interval_s).round() as u32).max(1);
+    let intra_refresh = c.intra_refresh();
+    // En rafraîchissement intra, `-g` est la durée d'une vague (NVENC passe alors en GOP infini
+    // et place un SEI « recovery point » au début de chaque vague, voir annexb.rs).
+    let periode_s = if intra_refresh { c.intra_refresh_period_s } else { c.keyframe_interval_s };
+    let gop = ((f64::from(c.fps) * periode_s).round() as u32).max(2);
     // Tampon de 2 images : le débit reste lisse image par image.
     let bufsize_k = ((b * 1000.0 * 2.0) / f64::from(c.fps.max(1))).round().max(1.0) as u64;
 
@@ -64,6 +68,12 @@ pub fn build_args(c: &Config) -> anyhow::Result<Vec<String>> {
             push("1");
             push("-aud");
             push("1");
+            if intra_refresh {
+                // Plus de grosses images IDR périodiques (les premières perdues sur un Wi-Fi
+                // saturé) : chaque image rafraîchit une bande, et une perte se répare seule.
+                push("-intra-refresh");
+                push("1");
+            }
         }
         EncoderArg::Qsv => {
             push("-c:v");
@@ -102,6 +112,12 @@ pub fn build_args(c: &Config) -> anyhow::Result<Vec<String>> {
     push(&format!("{bufsize_k}k"));
     push("-g");
     push(&gop.to_string());
+    if intra_refresh {
+        // IDR de secours (images forcées, en IDR grâce à -forced-idr 1) : si un point de reprise
+        // n'était pas reconnu, le portable repartirait quand même au bout de quelques secondes.
+        push("-force_key_frames");
+        push(&format!("expr:gte(t,n_forced*{})", c.safety_idr_interval_s.max(1.0)));
+    }
     if needs_aud_bsf {
         // Les délimiteurs d'unité d'accès servent au découpage (filtre LGPL).
         push("-bsf:v");
@@ -146,10 +162,23 @@ mod tests {
         assert!(a.contains("-f lavfi -i ddagrab=framerate=60"));
         assert!(a.contains("-vf hwdownload,format=bgra,scale=1920:1080,format=nv12"));
         assert!(a.contains("-c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 -delay 0"));
-        assert!(a.contains("-aud 1"));
-        assert!(a.contains("-b:v 20M -maxrate 20M -bufsize 667k -g 60"));
+        assert!(a.contains("-aud 1 -intra-refresh 1"));
+        assert!(a.contains("-b:v 12M -maxrate 12M -bufsize 400k -g 30"));
+        assert!(a.contains("-force_key_frames expr:gte(t,n_forced*10)"));
         assert!(a.ends_with("-flush_packets 1 -f h264 -"));
         assert!(!a.contains("-bsf"));
+    }
+
+    #[test]
+    fn sans_intra_refresh() {
+        let a =
+            build_args(&cfg(&["--no-intra-refresh", "--bitrate-mbps", "20"])).unwrap().join(" ");
+        assert!(!a.contains("-intra-refresh"));
+        assert!(!a.contains("-force_key_frames"));
+        assert!(a.contains("-b:v 20M -maxrate 20M -bufsize 667k -g 60"));
+        // Les autres encodeurs n'ont pas de rafraîchissement intra.
+        let a = build_args(&cfg(&["--source", "test", "--encoder", "openh264"])).unwrap().join(" ");
+        assert!(!a.contains("-intra-refresh") && a.contains("-g 60"));
     }
 
     #[test]
