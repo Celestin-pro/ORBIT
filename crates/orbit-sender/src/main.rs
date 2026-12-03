@@ -74,6 +74,16 @@ fn run(cfg: Config) -> anyhow::Result<()> {
         .with_context(|| format!("écoute du canal retour sur UDP {}", cfg.feedback_port))?;
     let video_socket = UdpSocket::bind(("0.0.0.0", 0)).context("socket d'envoi vidéo")?;
     let dest = SocketAddr::new(cfg.client, cfg.port);
+    // Entrées du portable (crate orbit-input) : vivantes jusqu'à la fin de `run`, leur
+    // destruction relâche tout côté PC fixe.
+    let entrees = if cfg.no_input {
+        None
+    } else {
+        Some(
+            orbit_input::InputReceiver::demarrer(cfg.client, cfg.input_port)
+                .with_context(|| format!("écoute des entrées sur UDP {}", cfg.input_port))?,
+        )
+    };
 
     let shared = Arc::new(Shared::new());
     {
@@ -178,6 +188,7 @@ fn run(cfg: Config) -> anyhow::Result<()> {
             log::error!("le thread {nom} a paniqué");
         }
     }
+    drop(entrees);
     resultat
 }
 

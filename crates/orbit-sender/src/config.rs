@@ -129,6 +129,14 @@ pub struct Config {
     /// Arrêt automatique après cette durée, en secondes (mesures comparatives, tests).
     #[arg(long)]
     pub duration_s: Option<f64>,
+
+    /// Port local des entrées du portable (clavier, souris, manette ; paquets "CG"/"KM").
+    #[arg(long, default_value_t = 5001)]
+    pub input_port: u16,
+
+    /// Ne pas recevoir ni rejouer les entrées du portable.
+    #[arg(long)]
+    pub no_input: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

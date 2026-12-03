@@ -52,6 +52,7 @@ réellement (probablement pour le son).
 | `reed-solomon-erasure` | 6.0 | MIT | FEC GF(2^8), sans `simd-accel` (qui compilerait du C) ; isolée derrière `fec.rs` |
 | ↳ `lru`, `spin`, `libm` | 0.7 / 0.9 / 0.2 | MIT | dépendances de `reed-solomon-erasure` |
 | ↳ `parking_lot` (+ `parking_lot_core`, `lock_api`) | 0.11 | MIT OR Apache-2.0 | idem |
+| `vigem-client` (+ `winapi`) | 0.1.4 / 0.3 | MIT / MIT OR Apache-2.0 | `crates/orbit-input` : manette Xbox 360 virtuelle, Rust pur ; nécessite le pilote ViGEmBus (BSD-3-Clause, installé à part, une fois, en admin) |
 | ↳ `smallvec`, `hashbrown`, `ahash`, `scopeguard`, `cfg-if`, `getrandom`, `once_cell` | — | MIT OR Apache-2.0 | idem (transitives) |
 | ↳ `instant` | 0.1 | BSD-3-Clause | idem (permissive) |
 | `thiserror` | 2.0 | MIT OR Apache-2.0 | |
