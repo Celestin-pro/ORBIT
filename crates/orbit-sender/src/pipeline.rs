@@ -33,8 +33,22 @@ pub struct Shared {
     pub stop: AtomicBool,
     /// Horloge locale (µs) du dernier paquet retour valide ; `u64::MAX` = jamais.
     last_feedback_us: AtomicU64,
+    /// Une image clé est demandée (portable ou reprise de l'envoi) ; lue par le moteur
+    /// intégré, ignorée par ffmpeg CLI.
+    keyframe_requested: AtomicBool,
     pub counters: Counters,
     pub gauges: Gauges,
+    /// STATS cumulées pour le débit adaptatif (relevées par le moteur intégré).
+    pub abr: AbrAccumulator,
+}
+
+/// Cumul des STATS du portable entre deux relevés du débit adaptatif.
+#[derive(Default)]
+pub struct AbrAccumulator {
+    pub reports: AtomicU64,
+    pub frames_lost: AtomicU64,
+    pub shards_received: AtomicU64,
+    pub shards_lost: AtomicU64,
 }
 
 impl Shared {
@@ -43,8 +57,10 @@ impl Shared {
             start: Instant::now(),
             stop: AtomicBool::new(false),
             last_feedback_us: AtomicU64::new(u64::MAX),
+            keyframe_requested: AtomicBool::new(false),
             counters: Counters::default(),
             gauges: Gauges::default(),
+            abr: AbrAccumulator::default(),
         }
     }
 
@@ -55,6 +71,17 @@ impl Shared {
 
     pub fn note_feedback(&self) {
         self.last_feedback_us.store(self.now_us(), Relaxed);
+    }
+
+    /// Demande une image clé au moteur d'encodage.
+    pub fn request_keyframe(&self) {
+        self.keyframe_requested.store(true, Relaxed);
+    }
+
+    /// Relève (et efface) la demande d'image clé.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn take_keyframe_request(&self) -> bool {
+        self.keyframe_requested.swap(false, Relaxed)
     }
 
     /// Vrai si le portable a donné signe de vie depuis moins de 3 s.
@@ -109,14 +136,13 @@ pub struct SplitterSettings {
 pub fn run_splitter(
     rx: Receiver<Chunk>,
     tx: Sender<PreparedFrame>,
-    mut fragmenter: Fragmenter,
+    fragmenter: Fragmenter,
     settings: SplitterSettings,
     shared: Arc<Shared>,
 ) {
     let sleeper = PreciseSleeper::new();
     let mut splitter = AnnexBSplitter::new(settings.codec);
-    let mut gate = SendGate::new(settings.ignore_feedback);
-    let mut frame_id: u32 = 0;
+    let mut preparer = FramePreparer::new(fragmenter, settings.codec, settings.ignore_feedback, tx);
     let mut units: Vec<AccessUnit> = Vec::new();
     let mut last_data = Instant::now();
     let mut prev_split = splitter.stats();
@@ -137,15 +163,9 @@ pub fn run_splitter(
                             if let Some(u) = splitter.cut_on_silence() {
                                 units.push(u);
                             }
-                            handle_units(
-                                &mut units,
-                                &mut gate,
-                                &mut frame_id,
-                                &mut fragmenter,
-                                &settings,
-                                &tx,
-                                &shared,
-                            );
+                            if !preparer.push_all(&mut units, &shared) {
+                                break;
+                            }
                             continue;
                         }
                     }
@@ -156,15 +176,9 @@ pub fn run_splitter(
         let Some((t, octets)) = chunk else { break };
         last_data = t;
         splitter.push(&octets, &mut units);
-        handle_units(
-            &mut units,
-            &mut gate,
-            &mut frame_id,
-            &mut fragmenter,
-            &settings,
-            &tx,
-            &shared,
-        );
+        if !preparer.push_all(&mut units, &shared) {
+            break;
+        }
 
         let s = splitter.stats();
         let c = &shared.counters;
@@ -181,15 +195,7 @@ pub fn run_splitter(
     }
     if let Some(u) = splitter.finish() {
         units.push(u);
-        handle_units(
-            &mut units,
-            &mut gate,
-            &mut frame_id,
-            &mut fragmenter,
-            &settings,
-            &tx,
-            &shared,
-        );
+        preparer.push_all(&mut units, &shared);
     }
     log::debug!("découpeur : fin");
 }
@@ -242,48 +248,75 @@ impl SendGate {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn handle_units(
-    units: &mut Vec<AccessUnit>,
-    gate: &mut SendGate,
-    frame_id: &mut u32,
-    fragmenter: &mut Fragmenter,
-    settings: &SplitterSettings,
-    tx: &Sender<PreparedFrame>,
-    shared: &Shared,
-) {
-    let c = &shared.counters;
-    for u in units.drain(..) {
+/// Dernière étape commune aux deux moteurs : porte d'envoi, numérotation, découpage en
+/// fragments OVP + parité, puis remise au thread d'envoi.
+///
+/// Le moteur ffmpeg l'alimente depuis le découpeur Annex B, le moteur intégré directement
+/// avec les paquets de l'encodeur.
+pub struct FramePreparer {
+    gate: SendGate,
+    frame_id: u32,
+    fragmenter: Fragmenter,
+    codec: Codec,
+    tx: Sender<PreparedFrame>,
+}
+
+impl FramePreparer {
+    pub fn new(
+        fragmenter: Fragmenter,
+        codec: Codec,
+        ignore_feedback: bool,
+        tx: Sender<PreparedFrame>,
+    ) -> Self {
+        FramePreparer { gate: SendGate::new(ignore_feedback), frame_id: 0, fragmenter, codec, tx }
+    }
+
+    /// Traite toutes les images de `units` (vidé). Faux si le thread d'envoi est arrêté.
+    pub fn push_all(&mut self, units: &mut Vec<AccessUnit>, shared: &Shared) -> bool {
+        for u in units.drain(..) {
+            if !self.push(u, shared) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Traite une image. Faux si le thread d'envoi est arrêté.
+    pub fn push(&mut self, u: AccessUnit, shared: &Shared) -> bool {
+        let c = &shared.counters;
         c.add(&c.frames_in, 1);
-        match gate.decide(shared.feedback_alive(), u.keyframe) {
+        match self.gate.decide(shared.feedback_alive(), u.keyframe) {
             GateDecision::Paused => {
                 c.add(&c.frames_paused, 1);
-                continue;
+                return true;
             }
             GateDecision::WaitKeyframe => {
                 c.add(&c.frames_wait_key, 1);
-                continue;
+                // Le moteur intégré sait produire une image clé tout de suite ; ffmpeg CLI
+                // ignore la demande (image clé périodique ou point de reprise).
+                shared.request_keyframe();
+                return true;
             }
             GateDecision::Send => {}
         }
         let meta = FrameMeta {
-            frame_id: *frame_id,
+            frame_id: self.frame_id,
             keyframe: u.keyframe,
-            codec: settings.codec,
+            codec: self.codec,
             send_ts_us: shared.now_us(),
         };
         let mut packets = Vec::new();
-        match fragmenter.fragment(&meta, &u.data, &mut packets) {
+        match self.fragmenter.fragment(&meta, &u.data, &mut packets) {
             Ok(parity) => {
-                *frame_id = frame_id.wrapping_add(1);
+                self.frame_id = self.frame_id.wrapping_add(1);
                 let f = PreparedFrame {
                     keyframe: u.keyframe,
                     packets,
                     parity,
                     ready_at: Instant::now(),
                 };
-                if tx.send(f).is_err() {
-                    return; // thread d'envoi arrêté
+                if self.tx.send(f).is_err() {
+                    return false; // thread d'envoi arrêté
                 }
             }
             Err(e) => {
@@ -291,6 +324,7 @@ fn handle_units(
                 log::error!("image de {} octets non découpable : {e}", u.data.len());
             }
         }
+        true
     }
 }
 
