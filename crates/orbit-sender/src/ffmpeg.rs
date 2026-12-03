@@ -49,8 +49,7 @@ pub fn build_args(c: &Config) -> anyhow::Result<Vec<String>> {
     let intra_refresh = c.intra_refresh();
     // En rafraîchissement intra, `-g` est la durée d'une vague (NVENC passe alors en GOP infini
     // et place un SEI « recovery point » au début de chaque vague, voir annexb.rs).
-    let periode_s = if intra_refresh { c.intra_refresh_period_s } else { c.keyframe_interval_s };
-    let gop = ((f64::from(c.fps) * periode_s).round() as u32).max(2);
+    let gop = c.gop();
     // Tampon de 2 images : le débit reste lisse image par image.
     let bufsize_k = ((b * 1000.0 * 2.0) / f64::from(c.fps.max(1))).round().max(1.0) as u64;
 
