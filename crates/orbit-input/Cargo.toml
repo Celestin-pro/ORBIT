@@ -1,0 +1,21 @@
+[package]
+name = "orbit-input"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Réception des entrées ORBIT sur le PC fixe (UDP 5001, paquets CG/KM) et injection Windows"
+license = "MIT"
+publish = false
+
+[dependencies]
+log = "0.4"
+
+# Injection : SendInput (clavier, souris) et manette Xbox 360 virtuelle par le pilote ViGEmBus.
+# vigem-client est du Rust pur sous licence MIT (pas de bibliothèque C à lier) ; le pilote
+# ViGEmBus (BSD-3) s'installe une fois avec les droits admin. Sans lui : clavier et souris seuls.
+[target.'cfg(windows)'.dependencies]
+vigem-client = "0.1.4"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = ["Win32_UI_Input_KeyboardAndMouse"]
