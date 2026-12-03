@@ -188,6 +188,12 @@ fn executer() -> Result<()> {
         let destination = SocketAddr::new(config.host, config.input_port);
         Some(Entrees::demarrer(&sdl, destination).context("démarrage des entrées")?)
     };
+    // SDL n'envoie pas toujours « focus gagné » pour une fenêtre déjà au premier plan à sa
+    // création : on lit l'état de départ, pour que la capture soit active dès le lancement.
+    if let Some(entrees) = entrees.as_mut() {
+        let focus = fenetre.has_input_focus();
+        entrees.regler_focus(&mut fenetre, focus);
+    }
     // Image actuellement à l'écran : son emplacement NV12 n'est libéré qu'après la
     // présentation suivante, et elle est redessinée quand l'affichage change sans image neuve.
     let mut image_affichee: Option<DecodedFrame> = None;
