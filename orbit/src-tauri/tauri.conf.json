@@ -39,8 +39,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../bridge/*.py": "bridge/",
-      "../bridge/*.conf": "bridge/"
+      "../bridge/*.py": "bridge/"
     }
   }
 }

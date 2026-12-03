@@ -4,9 +4,8 @@ import { focusFirst } from "../nav.js";
 import { Hints, Spinner } from "../ui.jsx";
 
 const DEPS = [
-  ["ffmpeg", "FFmpeg (capture + encodage)", "ffmpeg"],
+  ["orbit_sender", "Émetteur ORBIT (capture + encodage + contrôles)", "orbit-sender"],
   ["vigembus", "Pilote manette virtuelle (ViGEmBus)", "vigembus"],
-  ["vgamepad", "Manette virtuelle (vgamepad)", "python-deps"],
   ["pyaudiowpatch", "Capture du son", "python-deps"],
   ["psutil", "Suivi des jeux", "python-deps"],
 ];
@@ -103,7 +102,7 @@ export default function Settings({ host, prefs, setPrefs, onRefreshGames, onChan
                 label="Débit"
                 value={video.bitrate_mbps}
                 onChange={(bitrate_mbps) => patch({ bitrate_mbps })}
-                options={[[10, "10 Mbps"], [15, "15"], [20, "20"], [30, "30"]]}
+                options={[[8, "8 Mbps"], [10, "10"], [12, "12"], [15, "15"], [20, "20"]]}
               />
               <Choice label="Codec" value={video.codec} onChange={(codec) => patch({ codec })} options={[["h264", "H.264"], ["hevc", "HEVC"]]} />
               <Choice
@@ -112,22 +111,8 @@ export default function Settings({ host, prefs, setPrefs, onRefreshGames, onChan
                 onChange={(scale) => patch({ scale })}
                 options={[["", "Native"], ["1920x1080", "1080p"], ["1280x720", "720p"]]}
               />
-              <Choice
-                label="Transport réseau"
-                value={video.transport || "udp"}
-                onChange={(transport) => patch({ transport })}
-                options={[["udp", "UDP · latence minimale"], ["srt", "SRT · corrige les pertes"]]}
-              />
-              {video.transport === "srt" && (
-                <Choice
-                  label="Fenêtre de correction SRT"
-                  value={video.srt_latency_ms}
-                  onChange={(srt_latency_ms) => patch({ srt_latency_ms })}
-                  options={[[20, "20 ms"], [40, "40 ms"], [80, "80 ms"], [120, "120 ms"]]}
-                />
-              )}
               <p className="muted small">
-                Image qui se dégrade ou se fige : passe en SRT. Wi-Fi faible : baisse le débit (10–15 Mbps) et passe en 720p.
+                Le débit est un maximum : le PC fixe le baisse tout seul si le Wi-Fi perd des paquets. Réglage conseillé : 12 Mbps, résolution native (Windows et le jeu en 1080p).
               </p>
             </>
           )}
@@ -143,13 +128,13 @@ export default function Settings({ host, prefs, setPrefs, onRefreshGames, onChan
           />
           <div className="setting">
             <span className="setting-label">Lecteur vidéo</span>
-            {player?.name === "mpv" ? (
+            {player?.name ? (
               <span className="small">
-                <span className="status-dot on inline" aria-hidden="true" /> mpv · décodage par la carte graphique
+                <span className="status-dot on inline" aria-hidden="true" /> orbit-player · décodage par la carte graphique
               </span>
             ) : (
               <span className="small">
-                <span className="status-dot off inline" aria-hidden="true" /> ffplay (décodage processeur, plus lent). Installe mpv :{" "}
+                <span className="status-dot off inline" aria-hidden="true" /> orbit-player introuvable :{" "}
                 <code>{player?.install_hint}</code>
               </span>
             )}
@@ -184,7 +169,7 @@ export default function Settings({ host, prefs, setPrefs, onRefreshGames, onChan
               );
             })}
           </ul>
-          <p className="muted small">Après l'installation de FFmpeg ou de ViGEmBus, redémarre le PC fixe.</p>
+          <p className="muted small">Après l'installation de ViGEmBus, redémarre le PC fixe.</p>
           <div className="card-actions">
             <button data-nav className="pill" onClick={onRefreshGames}>
               Actualiser les jeux

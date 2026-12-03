@@ -8,13 +8,10 @@ Write-Host "`n[1/3] Bibliothèques Python" -ForegroundColor Cyan
 & python -m pip install --upgrade zeroconf spake2 pygame pynput sounddevice
 if ($LASTEXITCODE -ne 0) { throw "échec de pip install" }
 
-Write-Host "`n[2/3] FFmpeg (ffplay)" -ForegroundColor Cyan
-if (Get-Command ffplay -ErrorAction SilentlyContinue) {
-    Write-Host "  déjà installé"
-} else {
-    winget install -e --id Gyan.FFmpeg --silent --accept-package-agreements --accept-source-agreements
-    Write-Host "  installé : ouvre un NOUVEAU terminal pour qu'il soit dans le PATH"
-}
+Write-Host "`n[2/3] Lecteur vidéo" -ForegroundColor Cyan
+# FFmpeg Gyan (build GPL) n'est plus installé : le projet n'embarque que du LGPL.
+# Le lecteur est désormais orbit-player (appli ORBIT, dossier orbit/) ; ce client est obsolète.
+Write-Host "  rien à installer : utilise l'appli ORBIT (orbit-player)"
 
 Write-Host "`n[3/3] Pare-feu (réception vidéo, audio, découverte)" -ForegroundColor Cyan
 Get-NetFirewallRule -DisplayName "CloudGaming*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule

@@ -4,7 +4,7 @@
 orbit/
 ├─ src/            interface React (écrans, navigation manette)
 ├─ src-tauri/      coque Tauri 2 (fenêtre + lancement du pont)
-└─ bridge/         pont local Python : parle à l'agent du PC fixe, lance ffplay / entrées / son
+└─ bridge/         pont local Python : parle à l'agent du PC fixe, lance orbit-player (vidéo + contrôles) et le son
 ```
 
 L'interface n'appelle que le pont (`http://127.0.0.1:47900`, protégé par un jeton généré
@@ -17,12 +17,11 @@ HTTPS avec empreinte épinglée, Wake-on-LAN.
    ```powershell
    python -m pip install -r requirements.txt
    ```
-2. **mpv** (lecteur vidéo : décodage par la carte graphique, mode faible latence) :
-   ```powershell
-   winget install --id shinchiro.mpv --exact --source winget
-   ```
-   Sans mpv, ORBIT se rabat sur ffplay (décodage processeur, nettement plus de latence).
-   Paramètres > « Lecteur vidéo » indique celui qui est utilisé.
+2. **orbit-player** (lecteur vidéo + contrôles, décodage par la carte graphique) : compilé
+   depuis la racine du dépôt avec `cargo build --release` (voir le README principal).
+   Le pont le cherche dans `target\release\orbit-player.exe`, dans `bridge\player\`
+   (appli installée), ou au chemin donné par la variable `ORBIT_PLAYER`.
+   Paramètres > « Lecteur vidéo » indique s'il est trouvé.
 3. **Node.js LTS** : `winget install OpenJS.NodeJS.LTS`
 4. **Rust + outils de compilation Microsoft** (pour Tauri) :
    ```powershell
@@ -55,6 +54,9 @@ npm run dev                                   # terminal 2 -> http://localhost:5
 npm run tauri build
 ```
 Installeur : `src-tauri\target\release\bundle\nsis\ORBIT_0.1.0_x64-setup.exe`.
+L'installeur n'embarque pas encore orbit-player : copier `orbit-player.exe` et ses DLL
+(FFmpeg LGPL, SDL3, depuis `target\release\`) dans le dossier `bridge\player\` de
+l'installation, ou indiquer son chemin dans la variable `ORBIT_PLAYER`.
 Les fichiers du pont sont copiés dans l'installation ; Python et les bibliothèques de
 `requirements.txt` doivent rester installés sur le portable.
 Si `python` n'est pas dans le PATH : variable d'environnement `ORBIT_PYTHON` (ex. `py`).
@@ -75,11 +77,11 @@ Si `python` n'est pas dans le PATH : variable d'environnement `ORBIT_PYTHON` (ex
   s'ouvre dans la fenêtre de streaming (plein écran par défaut, réglable dans Paramètres).
   Ctrl+Alt+Shift+Z capture / rend le clavier et la souris.
 - **Fin** : ferme la fenêtre de streaming (Échap / Q) ou « Terminer la session ».
-- **Transport réseau** (Paramètres) :
-  - *UDP* : latence minimale, mais un paquet perdu abîme l'image jusqu'à l'image clé suivante.
-  - *SRT* : les paquets perdus sont redemandés pendant la « fenêtre de correction »
-    (40 ms par défaut). À choisir si l'image se dégrade ou se fige en Wi-Fi.
-- **Wi-Fi faible** : SRT + débit 10–15 Mbps + résolution 720p.
+- **Réseau** : la vidéo passe par le protocole ORBIT (correction d'erreurs, envoi étalé).
+  Le débit réglé est un maximum : le PC fixe le baisse tout seul si le Wi-Fi perd des paquets.
+  Réglage conseillé : 12 Mbps, résolution native, Windows et le jeu en 1080p.
+- **Une session ne démarre pas** : une vieille fenêtre du player restée ouverte bloque les
+  ports ; le pont ferme celles qui traînent avant chaque session.
 
 ## Réveil à distance (Wake-on-LAN)
 

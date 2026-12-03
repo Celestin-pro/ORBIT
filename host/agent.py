@@ -21,6 +21,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
+import zipfile
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
@@ -41,18 +43,32 @@ from pydantic import BaseModel  # noqa: E402
 import games as gamelib  # noqa: E402
 import security  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.4.0"
 SERVICE_TYPE = "_cloudgaming._tcp.local."
 WINDOWS = os.name == "nt"
 NO_WINDOW = 0x08000000 if WINDOWS else 0          # CREATE_NO_WINDOW
 HEARTBEAT_TIMEOUT = 15                             # s sans signe de vie du portable -> fin de session
 
+# Version du format de config.json. À l'arrivée d'orbit-sender (v2), les anciens réglages
+# vidéo (20 Mbit/s, mise à l'échelle 1080p par ffmpeg) sont remplacés par le réglage validé.
+CONFIG_VERSION = 2
 DEFAULT_CONFIG = {
+    "config_version": CONFIG_VERSION,
     "name": socket.gethostname(),
     "api_port": 47800,
-    "ports": {"video": 5000, "input": 5001, "audio": 5002},
-    "video": {"fps": 60, "bitrate_mbps": 20, "codec": "h264", "scale": "1920x1080"},
+    # feedback : canal retour du player (HELLO, STATS, demandes d'image clé), reçu par orbit-sender
+    "ports": {"video": 5000, "input": 5001, "audio": 5002, "feedback": 5003},
+    # Réglage validé (03/12/2026) : jeu et Windows en 1080p, 60 i/s, envoi en résolution native.
+    # Le débit est un plafond : orbit-sender le baisse tout seul si le Wi-Fi perd des paquets.
+    "video": {"fps": 60, "bitrate_mbps": 12, "codec": "h264", "scale": None},
 }
+
+# Émetteur vidéo (capture DXGI + NVENC + protocole OVP, reçoit aussi les entrées).
+# Précompilé : téléchargé depuis la publication GitHub ci-dessous (POST /install/orbit-sender),
+# ou décompressé à la main dans host\orbit-sender\.
+SENDER_DIR = BASE / "orbit-sender"
+SENDER_URL = ("https://github.com/Celestin-pro/ORBIT/releases/download/"
+              "orbit-sender-v0.4.0/orbit-sender-win64.zip")
 
 
 def log(msg):
@@ -65,6 +81,11 @@ def load_config():
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
     if path.exists():
         saved = json.loads(path.read_text("utf-8"))
+        if saved.get("config_version", 1) < CONFIG_VERSION:
+            # Réglages de l'époque ffmpeg : on garde le nom et le port de l'API, le reste repart
+            # des valeurs par défaut (sinon 20 Mbit/s resterait, et l'image gèle en Wi-Fi).
+            saved = {k: saved[k] for k in ("name", "api_port") if k in saved}
+            saved["config_version"] = CONFIG_VERSION
         for k, v in saved.items():
             if isinstance(v, dict) and isinstance(cfg.get(k), dict):
                 cfg[k].update(v)
@@ -85,13 +106,49 @@ def host_id():
 
 
 # ================================================================ dépendances
-def find_ffmpeg():
-    found = shutil.which("ffmpeg")
-    if found:
-        return found
-    # La tâche planifiée n'a pas toujours le PATH à jour après une installation winget
-    links = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Links" / "ffmpeg.exe"
-    return str(links) if links.exists() else None
+def find_sender():
+    """orbit-sender.exe : variable ORBIT_SENDER, sinon host/orbit-sender/, sinon à côté d'agent.py."""
+    forced = os.environ.get("ORBIT_SENDER")
+    if forced and Path(forced).is_file():
+        return forced
+    for c in (SENDER_DIR / "orbit-sender.exe", BASE / "orbit-sender.exe"):
+        if c.is_file():
+            return str(c)
+    return None
+
+
+def install_sender(logf):
+    """Télécharge le paquet orbit-sender (exe + DLL FFmpeg LGPL) et le décompresse dans
+    host/orbit-sender/. Renvoie un code de sortie façon processus (0 = OK)."""
+    def say(msg):
+        logf.write(msg + "\n")
+        logf.flush()
+
+    tmp = DATA / "orbit-sender-download.zip"
+    try:
+        say(f"Téléchargement de {SENDER_URL}")
+        with urllib.request.urlopen(SENDER_URL, timeout=60) as r, open(tmp, "wb") as out:
+            shutil.copyfileobj(r, out)
+        with zipfile.ZipFile(tmp) as z:
+            names = z.namelist()
+            if not any(n.lower().endswith("orbit-sender.exe") for n in names):
+                say("Le paquet ne contient pas orbit-sender.exe")
+                return 2
+            SENDER_DIR.mkdir(exist_ok=True)
+            for n in names:
+                # À plat dans SENDER_DIR, sans chemin venant du zip (pas de « ..\ »)
+                if n.endswith("/"):
+                    continue
+                with z.open(n) as src, open(SENDER_DIR / Path(n).name, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                say(f"  {Path(n).name}")
+        say(f"Installé dans {SENDER_DIR}")
+        return 0
+    except (OSError, zipfile.BadZipFile) as e:
+        say(f"Échec : {e}")
+        return 1
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def vigem_installed():
@@ -104,9 +161,8 @@ def vigem_installed():
 def deps_status():
     mod = lambda m: importlib.util.find_spec(m) is not None  # noqa: E731
     return {
-        "ffmpeg": find_ffmpeg() is not None,
+        "orbit_sender": find_sender() is not None,
         "vigembus": vigem_installed(),
-        "vgamepad": mod("vgamepad"),
         "pyaudiowpatch": mod("pyaudiowpatch"),
         "numpy": mod("numpy"),
         "psutil": mod("psutil"),
@@ -114,13 +170,13 @@ def deps_status():
 
 
 # Liste FERMÉE de ce que le portable peut faire installer : aucune commande libre.
+# (FFmpeg n'est plus installé : orbit-sender embarque les DLL FFmpeg LGPL dont il a besoin.)
 INSTALLABLE = {
-    "ffmpeg": ["winget", "install", "-e", "--id", "Gyan.FFmpeg", "--silent",
-               "--accept-package-agreements", "--accept-source-agreements"],
+    "orbit-sender": install_sender,
     "vigembus": ["winget", "install", "-e", "--id", "ViGEm.ViGEmBus", "--silent",
                  "--accept-package-agreements", "--accept-source-agreements"],
     "python-deps": [sys.executable.replace("pythonw.exe", "python.exe"), "-m", "pip", "install",
-                    "--upgrade", "vgamepad", "PyAudioWPatch", "numpy", "psutil"],
+                    "--upgrade", "PyAudioWPatch", "numpy", "psutil"],
 }
 
 
@@ -144,8 +200,12 @@ class Installer:
         log(f"[install] {name} : démarrage")
         try:
             with open(logf, "w", encoding="utf-8", errors="replace") as f:
-                rc = subprocess.run(INSTALLABLE[name], stdout=f, stderr=subprocess.STDOUT,
-                                    creationflags=NO_WINDOW).returncode
+                job = INSTALLABLE[name]
+                if callable(job):
+                    rc = job(f)
+                else:
+                    rc = subprocess.run(job, stdout=f, stderr=subprocess.STDOUT,
+                                        creationflags=NO_WINDOW).returncode
         except FileNotFoundError as e:
             rc = -1
             logf.write_text(f"Programme introuvable : {e}", "utf-8")
@@ -168,27 +228,40 @@ class Installer:
 
 # ================================================================ sessions
 def build_commands(client_ip, cfg):
+    """Processus d'une session. orbit-sender fait la vidéo ET les entrées (clavier, souris,
+    manette sur UDP input) ; le son reste en Python (audio_sender.py) jusqu'à la v0.3."""
     v, ports = cfg["video"], cfg["ports"]
-    ffmpeg = find_ffmpeg()
-    if not ffmpeg:
-        raise HTTPException(412, "FFmpeg n'est pas installé sur le PC fixe (POST /install/ffmpeg)")
+    sender = find_sender()
+    if not sender:
+        raise HTTPException(412, "orbit-sender n'est pas installé sur le PC fixe "
+                                 "(Paramètres > PC fixe > Installer, ou POST /install/orbit-sender)")
     py = sys.executable.replace("pythonw.exe", "python.exe")
-    enc = "hevc_nvenc" if v["codec"] == "hevc" else "h264_nvenc"
-    br = f"{v['bitrate_mbps']}M"
-    vf = []
-    if v.get("scale"):
-        w, h = v["scale"].split("x")
-        vf = ["-vf", f"hwdownload,format=bgra,scale={w}:{h},format=nv12"]
-    video = [ffmpeg, "-hide_banner", "-loglevel", "warning", "-stats",
-             "-f", "lavfi", "-i", f"ddagrab=framerate={v['fps']}", *vf,
-             "-c:v", enc, "-preset", "p1", "-tune", "ull", "-zerolatency", "1",
-             "-delay", "0", "-bf", "0", "-rc", "cbr", "-b:v", br, "-maxrate", br,
-             "-bufsize", "1M", "-g", str(v["fps"] * 2),
-             "-flush_packets", "1", "-muxdelay", "0", "-muxpreload", "0",
-             "-f", "mpegts", f"udp://{client_ip}:{ports['video']}?pkt_size=1316&buffer_size=8388608"]
+    video = [sender, "--client", client_ip,
+             "--port", str(ports["video"]), "--feedback-port", str(ports.get("feedback", 5003)),
+             "--input-port", str(ports["input"]),
+             "--codec", v["codec"], "--fps", str(v["fps"]),
+             "--bitrate-mbps", str(v["bitrate_mbps"]), "--scale", v.get("scale") or "native"]
     audio = [py, str(BASE / "audio_sender.py"), client_ip, "--port", str(ports["audio"])]
-    inputs = [py, str(BASE / "input_receiver.py"), "--allow", client_ip, "--port", str(ports["input"])]
-    return {"video": video, "audio": audio, "input": inputs}
+    return {"video": video, "audio": audio}
+
+
+def kill_stale_senders():
+    """Un orbit-sender resté ouvert (test manuel, agent planté) garde les ports 5001/5003 :
+    le nouveau ne pourrait pas les ouvrir. On le ferme avant chaque session."""
+    if WINDOWS:
+        r = subprocess.run(["taskkill", "/F", "/IM", "orbit-sender.exe"], capture_output=True,
+                           creationflags=NO_WINDOW)
+        if r.returncode == 0:
+            log("[session] ancien orbit-sender fermé")
+            time.sleep(0.3)
+
+
+def log_tail(name, lines=3):
+    p = LOGS / f"session_{name}.log"
+    try:
+        return "\n".join(p.read_text("utf-8", errors="replace").splitlines()[-lines:])
+    except OSError:
+        return ""
 
 
 class SessionManager:
@@ -204,6 +277,7 @@ class SessionManager:
         cmds = build_commands(client_ip, cfg)
         with self.lock:
             self._stop_locked("remplacée par une nouvelle session")
+            kill_stale_senders()
             env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
             for name, cmd in cmds.items():
                 f = open(LOGS / f"session_{name}.log", "w", encoding="utf-8", errors="replace")
@@ -243,13 +317,15 @@ class SessionManager:
 
     def info(self):
         with self.lock:
-            procs = {}
+            procs, errors = {}, {}
             for name, (p, _) in self.procs.items():
                 rc = p.poll()
                 procs[name] = "en cours" if rc is None else f"arrêté (code {rc})"
+                if rc is not None:
+                    errors[name] = log_tail(name)      # le portable affiche la dernière ligne
             return dict(active=bool(self.procs), client_ip=self.client_ip if self.procs else None,
                         since=self.started if self.procs else None, processes=procs,
-                        last_end_reason=self.end_reason)
+                        errors=errors, last_end_reason=self.end_reason)
 
     def _watchdog(self):
         while True:

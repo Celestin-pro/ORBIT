@@ -4,7 +4,7 @@ L'interface React (dans Tauri) ne parle qu'à ce pont, en HTTP sur 127.0.0.1.
 Le pont fait tout le travail « système » avec le code déjà validé :
   - découverte mDNS, appairage SPAKE2, HTTPS épinglé vers l'agent (cgclient.py)
   - réveil du PC fixe (Wake-on-LAN)
-  - lancement local de ffplay + input_sender + audio_receiver pendant une session
+  - lancement local d'orbit-player (vidéo + entrées) et d'audio_receiver pendant une session
 
 Lancement : géré par Tauri. Pour développer sans Tauri :
     python bridge.py --token dev          (puis npm run dev dans le dossier orbit)
@@ -58,80 +58,42 @@ def call(hid, method, path, body=None, timeout=10):
 
 
 # ======================================================== lecteur vidéo
-def _fresh_path():
-    """PATH relu dans le registre : un logiciel installé APRÈS l'ouverture du terminal
-    (ou de l'appli) n'apparaît pas dans le PATH hérité par ce processus."""
-    parts = [os.environ.get("PATH", "")]
-    if WINDOWS:
-        import winreg
-        for root, key in ((winreg.HKEY_LOCAL_MACHINE,
-                           r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
-                          (winreg.HKEY_CURRENT_USER, r"Environment")):
-            try:
-                with winreg.OpenKey(root, key) as k:
-                    parts.append(os.path.expandvars(winreg.QueryValueEx(k, "Path")[0]))
-            except OSError:
-                pass
-    return os.pathsep.join(parts)
+PLAYER_EXE = "orbit-player.exe" if WINDOWS else "orbit-player"
 
 
-def find_mpv():
-    """mpv = décodage GPU (D3D11VA) + profil faible latence. ffplay en secours.
-    Ordre : variable ORBIT_MPV, PATH (relu dans le registre), dossiers d'installation courants."""
-    import shutil
-    forced = os.environ.get("ORBIT_MPV")
+def find_player():
+    """orbit-player (décodage D3D11VA, protocole OVP, entrées). Ordre : variable ORBIT_PLAYER,
+    dossier `player` à côté du pont (appli installée), puis le dépôt de développement
+    (target/release, à la racine du dépôt qui contient orbit/bridge)."""
+    forced = os.environ.get("ORBIT_PLAYER")
     if forced and Path(forced).is_file():
         return forced
-    found = shutil.which("mpv", path=_fresh_path())
-    if found:
-        return found
-    env = os.environ.get
-    candidates = []
-    for base in (env("ProgramFiles", r"C:\Program Files"), env("ProgramFiles(x86)", ""),
-                 env("LOCALAPPDATA", ""), env("LOCALAPPDATA", "") and str(Path(env("LOCALAPPDATA")) / "Programs")):
-        if base:
-            candidates += [Path(base) / "mpv" / "mpv.exe", Path(base) / "MPV Player" / "mpv.exe"]
-    if env("USERPROFILE"):
-        candidates.append(Path(env("USERPROFILE")) / "scoop" / "apps" / "mpv" / "current" / "mpv.exe")
-    for c in candidates:
+    for c in (HERE / "player" / PLAYER_EXE,
+              HERE.parent.parent / "target" / "release" / PLAYER_EXE):
         if c.is_file():
             return str(c)
-    # winget en mode "portable" : %LOCALAPPDATA%\Microsoft\WinGet\Packages\shinchiro.mpv_...\mpv.exe
-    pkgs = Path(env("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Packages"
-    if pkgs.is_dir():
-        for d in pkgs.glob("*mpv*"):
-            hits = list(d.rglob("mpv.exe"))
-            if hits:
-                return str(hits[0])
     return None
 
 
-def player_command(video_cfg, port, title, fullscreen):
-    """Commande du lecteur + nom du lecteur. Le portable ÉCOUTE, le fixe envoie."""
-    if video_cfg.get("transport") == "srt":
-        lat_us = int(video_cfg.get("srt_latency_ms", 40)) * 1000
-        url = f"srt://0.0.0.0:{port}?mode=listener&latency={lat_us}&transtype=live"
-    else:
-        url = f"udp://0.0.0.0:{port}?fifo_size=5000000&overrun_nonfatal=1&buffer_size=8388608"
-    mpv = find_mpv()
-    if mpv:
-        return [
-            mpv, "--no-config", f"--input-conf={HERE / 'mpv-input.conf'}",
-            "--profile=low-latency",            # pas d'interpolation, tampons minimaux
-            "--untimed",                        # affiche chaque image dès qu'elle est décodée
-            "--no-cache", "--hwdec=auto-safe",  # décodage par la carte graphique
-            "--demuxer-lavf-o-add=fflags=+nobuffer", "--demuxer-lavf-analyzeduration=0.1",
-            "--no-audio", "--osc=no", "--osd-level=0", "--force-window=immediate",
-            f"--title={title}",
-            *(["--fs"] if fullscreen else ["--geometry=1280x720"]),
-            url,
-        ], "mpv"
+def kill_stale_players():
+    """Une vieille fenêtre du player restée ouverte garde le port vidéo : le nouveau player ne
+    recevrait rien. On ferme celles qui traînent avant d'en ouvrir une."""
+    if WINDOWS:
+        subprocess.run(["taskkill", "/F", "/IM", PLAYER_EXE], capture_output=True,
+                       creationflags=NO_WINDOW)
+
+
+def player_command(player, host_ip, ports, title, fullscreen):
+    """Le portable ÉCOUTE la vidéo (port video) ; le player envoie HELLO/STATS au fixe
+    (port feedback) et les entrées clavier/souris/manette (port input) à 250 Hz.
+    Le son est encore reçu par audio_receiver.py (v0.3 du player à venir) : --no-audio."""
     return [
-        "ffplay", "-hide_banner", "-loglevel", "error", "-window_title", title,
-        "-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "32",
-        "-analyzeduration", "0", "-framedrop", "-vf", "setpts=0", "-f", "mpegts",
-        *(["-fs"] if fullscreen else ["-x", "1280", "-y", "720"]), url,
-    ], "ffplay"
+        player, "--host", host_ip, "--transport", "orbit",
+        "--video-port", str(ports["video"]), "--input-port", str(ports["input"]),
+        "--feedback-port", str(ports.get("feedback", 5003)),
+        "--no-audio", "--title", title,
+        *(["--fullscreen"] if fullscreen else []),
+    ]
 
 
 # ======================================================== Wake-on-LAN
@@ -249,12 +211,17 @@ class Runner:
         except Exception as e:
             return self._fail("stream", f"configuration illisible : {getattr(e, 'detail', e)}")
         ports, v = cfg["ports"], cfg["video"]
-        cmd, player = player_command(v, ports["video"], f"ORBIT – {h['name']}", fullscreen)
+        player = find_player()
+        if not player:
+            return self._fail("stream", "orbit-player.exe introuvable (compile-le avec cargo build "
+                                        "--release, ou indique son chemin dans ORBIT_PLAYER)")
+        kill_stale_players()
+        cmd = player_command(player, h["host"], ports, f"ORBIT – {h['name']}", fullscreen)
         try:
-            self.procs["video"] = subprocess.Popen(cmd, cwd=HERE)
-        except FileNotFoundError:
-            return self._fail("stream", "aucun lecteur vidéo : installe mpv "
-                                        "(winget install --id shinchiro.mpv --exact)")
+            # cwd = dossier du player : ses DLL (FFmpeg LGPL, SDL3) sont à côté de lui
+            self.procs["video"] = subprocess.Popen(cmd, cwd=str(Path(player).parent))
+        except OSError as e:
+            return self._fail("stream", f"orbit-player n'a pas pu démarrer : {e}")
 
         # 3. session côté agent
         self._step("agent", "active")
@@ -262,24 +229,21 @@ class Runner:
             agent.request("POST", "/session/start")
         except Exception as e:
             return self._fail("agent", f"l'agent a refusé : {getattr(e, 'detail', e)}")
-        self._step("agent", "done", f"{v['codec'].upper()} · {v['bitrate_mbps']} Mbps · {v['fps']} fps · "
-                                    f"{v.get('transport', 'udp').upper()}")
+        self._step("agent", "done", f"{v['codec'].upper()} · {v['bitrate_mbps']} Mbps max · {v['fps']} fps · "
+                                    f"{(v.get('scale') or 'native')}")
 
         py = sys.executable.replace("pythonw.exe", "python.exe")
         try:
             self.procs["audio"] = subprocess.Popen(
                 [py, str(HERE / "audio_receiver.py"), "--allow", h["host"], "--port", str(ports["audio"])],
                 cwd=HERE, creationflags=NO_WINDOW)
-            self.procs["input"] = subprocess.Popen(
-                [py, str(HERE / "input_sender.py"), h["host"], "--port", str(ports["input"])],
-                cwd=HERE, creationflags=NO_WINDOW)
         except FileNotFoundError as e:
-            return self._fail("stream", f"programme introuvable : {e.filename}")
+            self._step("stream", "active", f"son indisponible : {e.filename} introuvable")
         time.sleep(1.0)
         if self.procs["video"].poll() is not None:
-            return self._fail("stream", f"{player} s'est fermé tout de suite "
-                                        "(transport SRT non pris en charge par ce lecteur ?)")
-        self._step("stream", "done", f"{player} · {'décodage GPU' if player == 'mpv' else 'décodage processeur'}")
+            return self._fail("stream", "orbit-player s'est fermé tout de suite "
+                                        "(lance-le à la main pour voir son message d'erreur)")
+        self._step("stream", "done", "orbit-player · décodage GPU · protocole ORBIT")
 
         # 4. jeu
         if game:
@@ -327,8 +291,9 @@ class Runner:
         with self.lock:
             if self.state["phase"] not in ("error",):
                 self.state["phase"] = "stopping"
-        # Ordre : entrées d'abord (le fixe relâche tout faute de paquets), puis l'agent, puis le reste
-        p = self.procs.get("input")
+        # Ordre : le player d'abord (il porte les entrées : sans paquets pendant 0,5 s, le fixe
+        # relâche toutes les touches), puis l'agent, puis le reste
+        p = self.procs.get("video")
         if p and p.poll() is None:
             p.terminate()
         time.sleep(0.7)
@@ -372,8 +337,6 @@ class VideoPatch(BaseModel):
     bitrate_mbps: int | None = None
     codec: str | None = None
     scale: str | None = None
-    transport: str | None = None
-    srt_latency_ms: int | None = None
 
 
 app = FastAPI(title="ORBIT bridge")
@@ -388,9 +351,9 @@ def health():
 
 @app.get("/player", dependencies=[Depends(auth)])
 def player():
-    mpv = find_mpv()
-    return {"name": "mpv" if mpv else "ffplay", "path": mpv,
-            "install_hint": None if mpv else "winget install --id shinchiro.mpv --exact"}
+    path = find_player()
+    return {"name": "orbit-player" if path else None, "path": path,
+            "install_hint": None if path else "cargo build --release (dossier du dépôt), ou variable ORBIT_PLAYER"}
 
 
 @app.get("/hosts", dependencies=[Depends(auth)])

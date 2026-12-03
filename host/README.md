@@ -15,6 +15,11 @@ client/  -> à copier sur le PC PORTABLE
    ```
    Le script installe les bibliothèques de l'agent, ouvre le pare-feu, crée la tâche
    planifiée « CloudGamingAgent » (démarrage à l'ouverture de session) et lance l'agent.
+3. **orbit-sender** (capture + encodage NVENC + réception des contrôles) : précompilé, pas
+   besoin de Rust. Depuis l'appli ORBIT : Paramètres > PC fixe > Installer (téléchargé depuis
+   la publication GitHub), ou décompresse le paquet `orbit-sender-*.zip` dans
+   `host\orbit-sender\` (l'exe et ses DLL FFmpeg LGPL côte à côte).
+   FFmpeg n'est plus installé : orbit-sender embarque les DLL LGPL dont il a besoin.
 
 C'est la seule chose à faire sur le fixe.
 
@@ -31,11 +36,14 @@ powershell -ExecutionPolicy Bypass -File .\client_setup.ps1
 python client.py discover        # le PC fixe doit apparaître
 python client.py pair            # une fenêtre avec un code à 6 chiffres s'ouvre sur le fixe -> tape-le
 python client.py status          # dépendances manquantes ?
-python client.py install all     # FFmpeg + ViGEmBus + libs Python, installés SUR LE FIXE
+python client.py install all     # ViGEmBus + libs Python, installés SUR LE FIXE
 python client.py play            # session : image + son + contrôles
 ```
 
-Après `install all`, redémarre l'agent pour qu'il voie FFmpeg et ViGEmBus :
+Le client Python (`legacy/client-python`) attend l'ancien flux MPEG-TS : il ne fonctionne plus
+avec l'agent 0.4, qui envoie le protocole ORBIT. Utilise l'appli ORBIT (`orbit/`).
+
+Après `install all`, redémarre l'agent pour qu'il voie ViGEmBus :
 redémarre le PC fixe, ou sur le fixe : `Stop-ScheduledTask CloudGamingAgent; Start-ScheduledTask CloudGamingAgent`.
 
 Jeux du PC fixe (Steam, Epic, GOG, Ubisoft Connect, Rockstar Games Launcher + jeux perso) :
@@ -53,8 +61,8 @@ py agent.py --remove-game custom:mon-jeu
 
 Réglages vidéo (enregistrés sur le fixe) :
 ```powershell
-python client.py video --bitrate 20 --fps 60 --codec h264 --scale 1920x1080
-python client.py video --scale ""          # résolution native (sans conversion CPU)
+python client.py video --bitrate 12 --fps 60 --codec h264
+python client.py video --scale ""          # résolution native (réglage conseillé)
 ```
 
 Pendant `play` : **Ctrl+Alt+Shift+Z** capture/rend le clavier et la souris ;
@@ -74,7 +82,8 @@ fermer la fenêtre vidéo termine la session des deux côtés.
 ## Où sont les journaux (PC fixe)
 
 `%APPDATA%\CloudGamingAgent\logs\` : `agent.log`, `session_video.log`,
-`session_audio.log`, `session_input.log`, `install_*.log`.
+`session_audio.log`, `install_*.log`. `session_video.log` est le journal d'orbit-sender
+(vidéo et contrôles).
 
 ## API (pour l'appli React)
 
@@ -88,13 +97,13 @@ fermer la fenêtre vidéo termine la session des deux côtés.
 | GET | `/status` | oui | dépendances, session, installations |
 | GET | `/config` | oui | configuration complète |
 | PATCH | `/config/video` | oui | `{fps, bitrate_mbps, codec, scale}` |
-| POST | `/install/{ffmpeg\|vigembus\|python-deps}` | oui | lance une installation |
+| POST | `/install/{orbit-sender\|vigembus\|python-deps}` | oui | lance une installation |
 | GET | `/games?refresh=true` | oui | jeux détectés `[{id, name, source, art, remote_art, last_played}]` |
 | GET | `/games/{id}/art/{cover\|hero\|logo\|header}` | oui | image locale (Steam) |
 | GET | `/games/running` | oui | `{running: id ou null}` |
 | POST | `/games/{id}/launch` | oui | lance le jeu |
 | POST | `/games/{id}/stop` | oui | ferme les processus du jeu |
-| POST | `/session/start` | oui | démarre vidéo + audio + entrées vers l'IP appelante |
+| POST | `/session/start` | oui | démarre orbit-sender (vidéo + entrées) et le son vers l'IP appelante |
 | POST | `/session/heartbeat` | oui | toutes les 3 s pendant la session |
 | POST | `/session/stop` | oui | arrête la session |
 
