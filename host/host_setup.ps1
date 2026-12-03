@@ -21,6 +21,7 @@ Write-Host "`n[3/5] Pare-feu" -ForegroundColor Cyan
 Get-NetFirewallRule -DisplayName "CloudGaming*" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName "CloudGaming - agent (TCP 47800)" -Direction Inbound -Protocol TCP -LocalPort 47800 -Action Allow -Profile Private | Out-Null
 New-NetFirewallRule -DisplayName "CloudGaming - entrees (UDP 5001)" -Direction Inbound -Protocol UDP -LocalPort 5001 -Action Allow -Profile Private | Out-Null
+New-NetFirewallRule -DisplayName "CloudGaming - retour video (UDP 5003)" -Direction Inbound -Protocol UDP -LocalPort 5003 -Action Allow -Profile Private | Out-Null
 New-NetFirewallRule -DisplayName "CloudGaming - mDNS (UDP 5353)" -Direction Inbound -Protocol UDP -LocalPort 5353 -Action Allow -Profile Private | Out-Null
 # Une ancienne règle "bloquer Python" (fenêtre du pare-feu refusée) passerait avant les nôtres
 Get-NetFirewallRule -Action Block -ErrorAction SilentlyContinue | Where-Object DisplayName -match "python" | Remove-NetFirewallRule
@@ -54,5 +55,5 @@ if ((Test-NetConnection -ComputerName localhost -Port 47800 -WarningAction Silen
 }
 
 Write-Host "`nTerminé. Sur le PC portable : python client.py discover, puis python client.py pair" -ForegroundColor Green
-Write-Host "Le reste (FFmpeg, ViGEmBus, bibliothèques audio/manette) s'installe depuis le portable :"
-Write-Host "  python client.py install all"
+Write-Host "Le reste (orbit-sender, ViGEmBus, bibliothèques du son) s'installe depuis l'appli ORBIT :"
+Write-Host "  Paramètres > PC fixe > Installer"

@@ -40,7 +40,8 @@
     ],
     "resources": {
       "../bridge/*.py": "bridge/",
-      "../bridge/*.conf": "bridge/"
+      "../../target/release/orbit-player.exe": "bridge/player/",
+      "../../target/release/*.dll": "bridge/player/"
     }
   }
 }
