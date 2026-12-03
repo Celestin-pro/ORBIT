@@ -39,9 +39,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../bridge/*.py": "bridge/",
-      "../../target/release/orbit-player.exe": "bridge/player/",
-      "../../target/release/*.dll": "bridge/player/"
+      "../bridge/*.py": "bridge/"
     }
   }
 }

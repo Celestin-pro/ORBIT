@@ -54,8 +54,9 @@ npm run dev                                   # terminal 2 -> http://localhost:5
 npm run tauri build
 ```
 Installeur : `src-tauri\target\release\bundle\nsis\ORBIT_0.1.0_x64-setup.exe`.
-Compiler orbit-player d'abord (`cargo build --release` à la racine du dépôt) : l'installeur
-embarque `orbit-player.exe` et ses DLL (FFmpeg LGPL, SDL3) dans `bridge\player\`.
+L'installeur n'embarque pas encore orbit-player : copier `orbit-player.exe` et ses DLL
+(FFmpeg LGPL, SDL3, depuis `target\release\`) dans le dossier `bridge\player\` de
+l'installation, ou indiquer son chemin dans la variable `ORBIT_PLAYER`.
 Les fichiers du pont sont copiés dans l'installation ; Python et les bibliothèques de
 `requirements.txt` doivent rester installés sur le portable.
 Si `python` n'est pas dans le PATH : variable d'environnement `ORBIT_PYTHON` (ex. `py`).
