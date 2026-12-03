@@ -6,11 +6,14 @@
 //! résumés une fois par seconde dans le journal.
 
 mod config;
+mod input;
+mod net;
 mod render;
 mod stats;
 
 mod video;
 
+use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -21,6 +24,7 @@ use sdl3::event::{Event, WindowEvent};
 use sdl3::keyboard::{Keycode, Mod, Scancode};
 
 use crate::config::{Config, OnLoss, Transport};
+use crate::input::sdl::Entrees;
 use crate::render::d3d11::{Gpu, Pipeline, Presenter, RenderError, hwnd_de};
 use crate::render::letterbox::{Viewport, letterbox};
 use crate::render::nv12::Nv12Pool;
@@ -175,7 +179,15 @@ fn executer() -> Result<()> {
     let mut overlay_visible = false;
     // Texte de l'overlay, recalculé une fois par seconde.
     let mut texte_stats = vec!["Mesures dans une seconde…".to_owned()];
-    let mut souris_capturee = false;
+    // Entrées (v0.2) : clavier, souris relative et manette vers hôte:5001. Elles ne partent
+    // que lorsque la fenêtre a le focus.
+    let mut entrees = if config.no_input {
+        log::info!("Entrées désactivées (--no-input).");
+        None
+    } else {
+        let destination = SocketAddr::new(config.host, config.input_port);
+        Some(Entrees::demarrer(&sdl, destination).context("démarrage des entrées")?)
+    };
     // Image actuellement à l'écran : son emplacement NV12 n'est libéré qu'après la
     // présentation suivante, et elle est redessinée quand l'affichage change sans image neuve.
     let mut image_affichee: Option<DecodedFrame> = None;
@@ -212,6 +224,16 @@ fn executer() -> Result<()> {
                         }
                         a_redessiner = true;
                     }
+                    WindowEvent::FocusGained => {
+                        if let Some(entrees) = entrees.as_mut() {
+                            entrees.regler_focus(&mut fenetre, true);
+                        }
+                    }
+                    WindowEvent::FocusLost => {
+                        if let Some(entrees) = entrees.as_mut() {
+                            entrees.regler_focus(&mut fenetre, false);
+                        }
+                    }
                     _ => {}
                 },
 
@@ -237,17 +259,26 @@ fn executer() -> Result<()> {
                             );
                         }
                         Some(Action::BasculerCaptureSouris) => {
-                            souris_capturee = !souris_capturee;
-                            log::info!(
-                                "Capture de la souris : {} (effective à l'étape 2)",
-                                if souris_capturee { "active" } else { "libérée" }
-                            );
+                            if let Some(entrees) = entrees.as_mut() {
+                                entrees.basculer_capture(&mut fenetre);
+                            }
                         }
-                        None => {}
+                        // Touche ordinaire : elle part à l'hôte (les touches réservées
+                        // ci-dessus ne sont jamais transmises).
+                        None => {
+                            if let Some(entrees) = entrees.as_mut() {
+                                entrees.traiter(&evenement);
+                            }
+                        }
                     }
                 }
 
-                _ => {}
+                // Relâchements, souris, manette.
+                _ => {
+                    if let Some(entrees) = entrees.as_mut() {
+                        entrees.traiter(&evenement);
+                    }
+                }
             }
         }
 
@@ -376,6 +407,10 @@ fn executer() -> Result<()> {
     }
 
     log::info!("Fenêtre fermée par l'utilisateur, arrêt.");
+    // Rien ne doit rester enfoncé sur l'hôte : 5 paquets « tout relâché ».
+    if let Some(entrees) = entrees.as_mut() {
+        entrees.arreter();
+    }
     // Avant de rendre la main : on coupe la réception, ce qui réveille le thread vidéo
     // bloqué sur le réseau, et on attend sa fin pour refermer l'entrée proprement.
     // La boîte aux lettres est arrêtée pour qu'aucune publication ne reste en attente.
@@ -418,8 +453,8 @@ fn regler_console_en_utf8() {
     let _ = unsafe { SetConsoleOutputCP(CP_UTF8) };
 }
 
-/// Actions associées aux touches réservées de CLAUDE.md. Ces combinaisons ne seront jamais
-/// transmises à l'hôte (étape 2).
+/// Actions associées aux touches réservées de CLAUDE.md. Ces combinaisons ne sont jamais
+/// transmises à l'hôte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
     Quitter,
