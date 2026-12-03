@@ -65,9 +65,12 @@ réellement (probablement pour le son).
 |---|---|---|---|
 | `crossbeam-channel` | 0.5 | MIT OR Apache-2.0 | canaux entre threads (`recv_timeout`, `is_empty`) |
 | `ctrlc` | 3.4 | MIT OR Apache-2.0 | arrêt propre sur Ctrl+C (tue ffmpeg) |
+| `ffmpeg-sys-next` | 8.1 | WTFPL OR MIT | Windows seulement : moteur intégré (encodeur NVENC de libavcodec) |
 
-ffmpeg n'est **pas** lié à `orbit-sender` : c'est un programme externe lancé en sous-processus
-(`--ffmpeg`), quel que soit son build.
+Moteur intégré : `orbit-sender.exe` est lié dynamiquement aux DLL FFmpeg **LGPL**
+(`avcodec-62.dll`, `avutil-60.dll`, `swresample-6.dll` du build BtbN `lgpl-shared` 8.1), livrées
+à côté de l'exe avec la licence LGPL ; aucune dépendance GPL. Moteur ffmpeg : ffmpeg est un
+programme externe lancé en sous-processus (`--ffmpeg`), il n'est pas lié à `orbit-sender`.
 
 ## Vérification
 

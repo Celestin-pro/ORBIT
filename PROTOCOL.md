@@ -20,16 +20,18 @@ Trois mécanismes répondent à ce constat :
 
 ```
 PC FIXE                                              PC PORTABLE
-ffmpeg (ddagrab + nvenc, -f h264 -)                  orbit-player
-   │  H.264/HEVC Annex B sur stdout                    ▲
-   ▼                                                   │ OrbitProtocolSource
-orbit-sender ── UDP 5000 : paquets "OV" ─────────────► réassemblage + FEC ─► décodeur D3D11VA
+orbit-sender                                         orbit-player
+  moteur intégré : DXGI → NV12 (GPU) → NVENC           ▲
+  (ou ffmpeg CLI : ddagrab + nvenc, Annex B stdout)    │ OrbitProtocolSource
+   │ FEC + pacing ── UDP 5000 : paquets "OV" ─────────► réassemblage + FEC ─► décodeur D3D11VA
    ▲                                                   │
    └──────── UDP 5003 : paquets "OF" (retour) ◄────────┘
 ```
 
-- `orbit-sender` lance lui-même ffmpeg (capture + encodage) et lit son flux brut. Plus tard, il
-  remplacera ffmpeg par sa propre capture DXGI + NVENC ; le protocole ne changera pas.
+- Par défaut (`--engine integrated`), `orbit-sender` capture l'écran (DXGI Desktop Duplication),
+  convertit en NV12 avec le processeur vidéo D3D11 et encode avec NVENC (libavcodec, DLL LGPL),
+  le tout sur le GPU. `--engine ffmpeg` garde l'ancien moteur : ffmpeg CLI dont on lit le flux
+  brut. Le protocole est le même dans les deux cas.
 - Le portable **écoute** sur 5000 ; le fixe envoie. Le portable envoie son retour sur fixe:5003.
 - Les deux côtés n'acceptent que l'IP de l'autre (`--client` / `--host`).
 
@@ -203,11 +205,15 @@ orbit-sender --client <IP portable>
              [--scale 1920x1080 | --scale native]
              [--keyframe-interval-s 1] [--fec-percent 20] [--fec-min-parity 2]
              [--no-intra-refresh] [--intra-refresh-period-s 0.5] [--safety-idr-interval-s 10]
-             [--split silence|aud] [--split-silence-us 1000]
+             [--engine integrated|ffmpeg]   défaut integrated (DXGI + NVENC, sans ffmpeg.exe)
+             [--display 0]                  écran capturé (moteur intégré ; liste au démarrage)
+             [--no-cursor]                  ne pas dessiner le pointeur (moteur intégré)
+             [--no-adaptive-bitrate]        débit fixe (moteur intégré)
+             [--split silence|aud] [--split-silence-us 1000]   (moteur ffmpeg)
              [--pacing-factor 1.5] [--burst 4] [--no-pacing]
-             [--source desktop|test]        test = mire testsrc2, pour développer sans capture
-             [--encoder nvenc|qsv|mf|openh264]   qsv/mf/openh264 : développement sans NVIDIA
-             [--ffmpeg <chemin>]
+             [--source desktop|test]        (moteur ffmpeg) test = mire testsrc2
+             [--encoder nvenc|qsv|mf|openh264]   (moteur ffmpeg pour qsv/mf/openh264)
+             [--ffmpeg <chemin>]            (moteur ffmpeg)
              [--simulate-loss <pct>] [--seed 1]  jette volontairement des paquets à l'envoi (tests FEC)
              [--no-feedback-wait]           envoyer sans attendre de HELLO (tests sans retour)
              [--duration-s <s>]             arrêt automatique (mesures comparatives)
@@ -215,7 +221,34 @@ orbit-sender --client <IP portable>
 Résumé dans le journal chaque seconde : images envoyées, débit sur le fil, paquets de parité,
 étalement réel de chaque image (premier → dernier `send_to`) comparé à la cible, retard de réveil
 du timer, débordements (image terminée sans pacing), et les STATS reçues du portable.
-Commande ffmpeg lancée (source desktop, H.264) :
+
+**Moteur intégré** (`--engine integrated`, défaut, Windows) :
+- capture : `IDXGIOutputDuplication` sur l'écran `--display`, device D3D11 créé sur le GPU de
+  cet écran (priorité GPU maximale si Windows l'accepte). L'image capturée est copiée (GPU →
+  GPU) dans une texture à nous ; le pointeur de la souris, que DXGI fournit à part, est dessiné
+  par-dessus dans une seconde texture (`--no-cursor` pour s'en passer) ;
+- conversion : `ID3D11VideoProcessor`, BGRA → NV12 BT.709 plage limitée, mise à l'échelle vers
+  `--scale` (gratuite pour le CPU, contrairement au `hwdownload,scale` du moteur ffmpeg) ;
+- encodage : `h264_nvenc` / `hevc_nvenc` de libavcodec sur un pool de textures NV12 du même
+  device, mêmes réglages que ci-dessous (p1, ull, CBR, tampon de 2 images, AUD, rafraîchissement
+  intra) ; chaque paquet sorti est une image complète, sans découpage Annex B ;
+- cadence : une image nouvelle est encodée tout de suite si la précédente date d'au moins 80 %
+  de l'intervalle, sinon à l'échéance ; un écran figé est réencodé à `--fps` (le rafraîchissement
+  intra progresse et le portable ne voit pas de coupure) ;
+- image clé à la demande : KEYFRAME_REQUEST du portable, ou reprise de l'envoi (premier HELLO,
+  retour revenu) → IDR sur l'image suivante (au plus une toutes les 250 ms), plus l'IDR de
+  secours toutes les `--safety-idr-interval-s` ;
+- débit adaptatif (sauf `--no-adaptive-bitrate`) : chaque seconde, d'après les STATS reçues.
+  Image perdue ou plus de 5 % de fragments perdus → débit × 0,75 (au plus toutes les 2 s,
+  plancher max(25 %, 2 Mbit/s)) ; 5 secondes propres d'affilée (< 0,5 % de pertes) → + 5 % du
+  plafond, au plus toutes les 10 s, jusqu'à `--bitrate-mbps`. Chaque changement coûte une IDR
+  (FFmpeg réinitialise NVENC), d'où ces espacements.
+
+Le résumé par seconde gagne une partie « moteur » : images capturées, encodées, répétées
+(écran figé), IDR forcées, relances de la capture, temps d'encodage, délai capture → encodé,
+et le débit d'encodage courant.
+
+**Moteur ffmpeg** (`--engine ffmpeg`). Commande lancée (source desktop, H.264) :
 `ffmpeg -hide_banner -loglevel warning -f lavfi -i ddagrab=framerate=<fps> [-vf hwdownload,format=bgra,scale=W:H,format=nv12]
  -c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 -delay 0 -bf 0 -rc cbr -b:v <B>M -maxrate <B>M
  -bufsize <2 images> -forced-idr 1 -aud 1 -intra-refresh 1 -g <fps × intra_refresh_period>
@@ -272,12 +305,7 @@ comme `recv_stats`.
 
 ## Évolutions prévues (hors v1)
 
-- **Débit adaptatif** : le player envoie déjà STATS toutes les 250 ms (images ok / FEC /
-  perdues, fragments reçus / perdus, gigue), ce qui suffit à piloter le débit côté sender
-  (viser ~80 % du débit sans perte). Il n'est pas fait en v1 : ffmpeg en ligne de commande ne
-  peut pas changer de débit en cours de route (il faudrait le relancer, avec une coupure et
-  une image clé à chaque palier). Il viendra avec l'encodage NVENC intégré (v2), qui change
-  de débit à chaud.
-- v2 : sender avec capture DXGI + NVENC intégrés → vraies images clés à la demande, invalidation
-  de références, débit adaptatif piloté par STATS.
+- Fait (moteur intégré) : capture DXGI + NVENC, images clés à la demande, débit adaptatif.
+  Reste : invalidation de références (NVENC `nvEncInvalidateRefFrames`, plus légère qu'une IDR),
+  changement de débit sans IDR (API NVENC directe), son intégré.
 - Chiffrement (ChaCha20-Poly1305) avec une clé de session fournie par l'agent.
