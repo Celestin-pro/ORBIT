@@ -1,7 +1,7 @@
 //! Thread du canal retour : écoute les paquets "OF" du portable (UDP 5003).
 //!
-//! Seule l'IP de `--client` est acceptée. En v1, une demande d'image clé ne peut pas être
-//! transmise à ffmpeg : elle est comptée et journalisée (le flux garde une image clé périodique).
+//! Seule l'IP de `--client` est acceptée. Une demande d'image clé est transmise au moteur
+//! intégré (IDR immédiate) ; avec ffmpeg CLI elle est seulement comptée et journalisée.
 
 use std::net::{IpAddr, UdpSocket};
 use std::sync::Arc;
@@ -49,15 +49,20 @@ pub fn run_feedback(socket: UdpSocket, client: IpAddr, shared: Arc<Shared>) {
                         c.add(&c.fb_frames_lost, u64::from(s.frames_lost));
                         c.add(&c.fb_shards_received, u64::from(s.shards_received));
                         c.add(&c.fb_shards_lost, u64::from(s.shards_lost));
+                        let a = &shared.abr;
+                        a.reports.fetch_add(1, Relaxed);
+                        a.frames_lost.fetch_add(u64::from(s.frames_lost), Relaxed);
+                        a.shards_received.fetch_add(u64::from(s.shards_received), Relaxed);
+                        a.shards_lost.fetch_add(u64::from(s.shards_lost), Relaxed);
                         g.fb_jitter_us.store(u64::from(s.jitter_us), Relaxed);
                         g.fb_last_frame_id.store(u64::from(s.last_frame_id), Relaxed);
                     }
                     Feedback::KeyframeRequest { lost_frame_id } => {
                         c.add(&c.fb_keyframe_requests, 1);
                         log::info!(
-                            "demande d'image clé du portable (image {lost_frame_id} perdue) : \
-                             non transmissible à ffmpeg en v1, image clé périodique conservée"
+                            "demande d'image clé du portable (image {lost_frame_id} perdue)"
                         );
+                        shared.request_keyframe();
                     }
                 }
             }

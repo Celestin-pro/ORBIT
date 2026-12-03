@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
 
-/// Émetteur vidéo OVP : capture + encodage par ffmpeg, puis découpage, FEC et pacing.
+/// Émetteur vidéo OVP : capture + encodage (moteur intégré ou ffmpeg), puis FEC et pacing.
 #[derive(Debug, Clone, Parser)]
 #[command(name = "orbit-sender", version)]
 pub struct Config {
@@ -31,6 +31,11 @@ pub struct Config {
     /// portable (~16-19 Mbit/s) ; au-delà, les pertes en rafale gèlent l'image en jeu.
     #[arg(long, default_value_t = 12.0)]
     pub bitrate_mbps: f64,
+
+    /// Moteur intégré : garde le débit fixe. Par défaut il baisse quand le portable signale
+    /// des pertes que la FEC ne couvre pas, puis remonte lentement jusqu'à --bitrate-mbps.
+    #[arg(long)]
+    pub no_adaptive_bitrate: bool,
 
     /// Résolution de sortie : `LxH` (ex. 1920x1080) ou `native`.
     #[arg(long, default_value = "1920x1080")]
@@ -83,10 +88,24 @@ pub struct Config {
     #[arg(long, default_value_t = 1000)]
     pub split_silence_us: u64,
 
+    /// Moteur de capture et d'encodage : `integrated` (DXGI + NVENC sur le GPU, sans
+    /// ffmpeg.exe) ou `ffmpeg` (ancien moteur, ffmpeg CLI ; mire et autres encodeurs).
+    #[arg(long, value_enum, default_value_t = EngineArg::Integrated)]
+    pub engine: EngineArg,
+
+    /// Moteur intégré : numéro de l'écran capturé (liste affichée au démarrage).
+    #[arg(long, default_value_t = 0)]
+    pub display: u32,
+
+    /// Moteur intégré : ne pas dessiner le pointeur de la souris sur l'image.
+    #[arg(long)]
+    pub no_cursor: bool,
+
+    /// Source du moteur ffmpeg (le moteur intégré capture toujours le bureau).
     #[arg(long, value_enum, default_value_t = SourceArg::Desktop)]
     pub source: SourceArg,
 
-    /// Encodeur ffmpeg. `nvenc` sur le PC fixe ; `qsv`, `mf` ou `openh264` pour développer
+    /// Encodeur (le moteur intégré n'accepte que `nvenc`). `nvenc` sur le PC fixe ; `qsv`, `mf` ou `openh264` pour développer
     /// sur une machine sans NVIDIA (avec --source test).
     #[arg(long, value_enum, default_value_t = EncoderArg::Nvenc)]
     pub encoder: EncoderArg,
@@ -119,6 +138,12 @@ pub enum CodecArg {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum EngineArg {
+    Integrated,
+    Ffmpeg,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum SplitMode {
     Silence,
     Aud,
@@ -141,6 +166,32 @@ pub enum EncoderArg {
 }
 
 impl Config {
+    /// Vérifie que les options demandées existent pour le moteur choisi.
+    pub fn check_engine(&self) -> anyhow::Result<()> {
+        if self.engine == EngineArg::Integrated {
+            anyhow::ensure!(
+                self.source == SourceArg::Desktop,
+                "--source test n'existe qu'avec --engine ffmpeg"
+            );
+            anyhow::ensure!(
+                self.encoder == EncoderArg::Nvenc,
+                "le moteur intégré n'encode qu'avec NVENC : --engine ffmpeg pour {:?}",
+                self.encoder
+            );
+        }
+        Ok(())
+    }
+
+    /// Longueur du GOP en images (durée d'une vague en rafraîchissement intra).
+    pub fn gop(&self) -> u32 {
+        let periode_s = if self.intra_refresh() {
+            self.intra_refresh_period_s
+        } else {
+            self.keyframe_interval_s
+        };
+        ((f64::from(self.fps) * periode_s).round() as u32).max(2)
+    }
+
     /// Vrai si l'encodage se fait en rafraîchissement intra (NVENC seulement).
     pub fn intra_refresh(&self) -> bool {
         self.encoder == EncoderArg::Nvenc && !self.no_intra_refresh
@@ -189,5 +240,25 @@ mod tests {
         assert_eq!(c.fec_min_parity, 2);
         assert_eq!(c.split, SplitMode::Silence);
         assert!(!c.no_pacing);
+        assert_eq!(c.engine, EngineArg::Integrated);
+        assert_eq!(c.gop(), 30); // vague de rafraîchissement intra de 0,5 s à 60 i/s
+    }
+
+    #[test]
+    fn options_selon_le_moteur() {
+        let c = |a: &[&str]| {
+            let mut v = vec!["orbit-sender", "--client", "127.0.0.1"];
+            v.extend_from_slice(a);
+            Config::parse_from(v)
+        };
+        assert!(c(&[]).check_engine().is_ok());
+        assert!(c(&["--source", "test"]).check_engine().is_err());
+        assert!(c(&["--encoder", "qsv"]).check_engine().is_err());
+        assert!(
+            c(&["--engine", "ffmpeg", "--source", "test", "--encoder", "qsv"])
+                .check_engine()
+                .is_ok()
+        );
+        assert_eq!(c(&["--no-intra-refresh"]).gop(), 60);
     }
 }
