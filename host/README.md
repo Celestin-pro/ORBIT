@@ -5,6 +5,12 @@ host/    -> à copier sur le PC FIXE
 client/  -> à copier sur le PC PORTABLE
 ```
 
+## 0. Installer sans rien compiler
+
+Le plus simple : `ORBIT-Hote-Setup.exe` (publications GitHub du dépôt, voir
+`installeur/README.md`). Il installe l'agent, orbit-sender et son propre Python, ouvre le
+pare-feu et crée la tâche planifiée : la section 1 ne sert que pour une installation à la main.
+
 ## 1. PC fixe (une seule fois, sur place)
 
 1. Copie le dossier `host` où tu veux (ex. `Documents\Cloud-gaming\host`).

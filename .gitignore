@@ -19,3 +19,7 @@ node_modules/
 /orbit/src-tauri/target/
 __pycache__/
 *.pyc
+
+# Contenu embarqué par les installeurs (préparé par la construction, voir installeur/)
+/orbit/src-tauri/paquet/
+/installeur/sortie/

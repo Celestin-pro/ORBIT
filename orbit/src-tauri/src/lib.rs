@@ -2,7 +2,8 @@
 //!
 //! Tout le travail réseau / système est dans le pont : ce fichier ne fait que
 //!   1. générer un jeton aléatoire,
-//!   2. lancer `python bridge.py --port 47900 --token <jeton> --parent-pid <pid>`,
+//!   2. lancer `python bridge.py` (Python embarqué par l'installeur, sinon celui du PATH) :
+//!      `python bridge.py --port 47900 --token <jeton> --parent-pid <pid>`,
 //!   3. donner l'adresse et le jeton à l'interface (commande `bridge_info`).
 //! Le pont surveille notre PID : quand ORBIT se ferme, il termine la session proprement et s'arrête.
 
@@ -49,9 +50,24 @@ fn bridge_dir(app: &tauri::App) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("bridge")
 }
 
-fn spawn_bridge(dir: &PathBuf, token: &str) -> std::io::Result<Child> {
-    // ORBIT_PYTHON permet de choisir un autre interpréteur (ex. "py" ou un chemin complet)
-    let python = std::env::var("ORBIT_PYTHON").unwrap_or_else(|_| "python".into());
+/// Interpréteur Python du pont, par ordre de priorité :
+///   1. variable ORBIT_PYTHON (ex. "py" ou un chemin complet) ;
+///   2. le Python embarqué par l'installeur (`python\python.exe` à côté de l'appli) ;
+///   3. `python` du PATH (mode développement).
+fn python_path(app: &tauri::App) -> PathBuf {
+    if let Ok(forced) = std::env::var("ORBIT_PYTHON") {
+        return PathBuf::from(forced);
+    }
+    if let Ok(res) = app.path().resource_dir() {
+        let embedded = res.join("python").join("python.exe");
+        if embedded.exists() {
+            return embedded;
+        }
+    }
+    PathBuf::from("python")
+}
+
+fn spawn_bridge(python: &PathBuf, dir: &PathBuf, token: &str) -> std::io::Result<Child> {
     let mut cmd = Command::new(python);
     cmd.current_dir(dir)
         .arg(dir.join("bridge.py"))
@@ -73,11 +89,17 @@ pub fn run() {
         .manage(Bridge { token: token.clone(), child: Mutex::new(None) })
         .setup(move |app| {
             let dir = bridge_dir(app);
-            match spawn_bridge(&dir, &token) {
+            let python = python_path(app);
+            match spawn_bridge(&python, &dir, &token) {
                 Ok(child) => {
                     *app.state::<Bridge>().child.lock().unwrap() = Some(child);
                 }
-                Err(e) => eprintln!("Impossible de lancer le pont ({}) : {}", dir.display(), e),
+                Err(e) => eprintln!(
+                    "Impossible de lancer le pont ({} avec {}) : {}",
+                    dir.display(),
+                    python.display(),
+                    e
+                ),
             }
             Ok(())
         })

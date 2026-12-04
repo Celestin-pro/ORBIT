@@ -73,6 +73,30 @@ Moteur intégré : `orbit-sender.exe` est lié dynamiquement aux DLL FFmpeg **LG
 à côté de l'exe avec la licence LGPL ; aucune dépendance GPL. Moteur ffmpeg : ffmpeg est un
 programme externe lancé en sous-processus (`--ffmpeg`), il n'est pas lié à `orbit-sender`.
 
+## Installeurs (`installeur/`)
+
+Les installeurs Windows embarquent, en plus des exécutables et DLL ci-dessus :
+
+| Composant | Licence | Où | Remarques |
+|---|---|---|---|
+| CPython 3.12 | PSF-2.0 | `python\` (portable et fixe) | copie de l'installation officielle, `LICENSE.txt` inclus |
+| FastAPI, Pydantic | MIT | idem | pont et agent |
+| Uvicorn, Starlette | BSD-3-Clause | idem | |
+| zeroconf (python-zeroconf) | **LGPL-2.1** | idem | module Python distribué tel quel, remplaçable par l'utilisateur : compatible avec une licence permissive pour ORBIT |
+| ifaddr | MIT | idem | dépendance de zeroconf |
+| spake2 | MIT | idem | appairage |
+| cryptography | Apache-2.0 OR BSD-3-Clause | fixe | certificat TLS de l'agent |
+| psutil | BSD-3-Clause | fixe | |
+| numpy | BSD-3-Clause | fixe | son |
+| PyAudioWPatch (PortAudio) | MIT | fixe | capture WASAPI loopback |
+| sounddevice (+ cffi, PortAudio) | MIT | portable | sortie du son |
+| Tauri 2, WebView2 (système) | MIT OR Apache-2.0 | appli du portable | |
+| NSIS (via Tauri), Inno Setup | zlib / licence Inno Setup (permissive) | outils de construction | seul le programme d'installation généré est distribué |
+| ViGEmBus (optionnel) | BSD-3-Clause | non embarqué | installé par winget si la case est cochée |
+
+Chaque installeur copie une notice et les textes de licence dans `licences\`. La liste exacte
+des paquets Python installés est visible dans `python\Lib\site-packages\*.dist-info`.
+
 ## Vérification
 
 ```powershell

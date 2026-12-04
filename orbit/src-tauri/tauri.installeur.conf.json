@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "publisher": "Célestin",
+    "shortDescription": "ORBIT – jouer aux jeux du PC fixe sur ce PC",
+    "resources": {
+      "../bridge/*.py": "bridge/",
+      "paquet/player": "bridge/player",
+      "paquet/python": "python",
+      "paquet/licences": "licences"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "languages": ["French"],
+        "displayLanguageSelector": false,
+        "installerHooks": "./installeur-hooks.nsh"
+      }
+    }
+  }
+}

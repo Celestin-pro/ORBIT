@@ -1,0 +1,11 @@
+# Bibliothèques Python de l'agent du PC fixe (host/), embarquées par ORBIT-Hote-Setup.exe.
+# Licences : voir THIRD_PARTY.md (section « Installeurs »). Aucune n'est sous GPL.
+fastapi
+uvicorn
+zeroconf
+cryptography
+spake2
+psutil
+# Son (host/audio_sender.py) : capture WASAPI loopback
+PyAudioWPatch
+numpy
