@@ -1,6 +1,6 @@
 [package]
 name = "orbit"
-version = "0.1.0"
+version = "0.4.0"
 description = "ORBIT – interface console du cloud gaming maison"
 edition = "2021"
 

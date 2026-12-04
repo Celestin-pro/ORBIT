@@ -1,0 +1,95 @@
+# Construit les installeurs Windows d'ORBIT (voir installeur/README.md) :
+#   ORBIT-Recepteur-Setup.exe (PC portable) et ORBIT-Hote-Setup.exe (PC fixe).
+#
+# - À chaque poussée sur main, et à la demande (onglet Actions > « Installeurs » > Run
+#   workflow) : les installeurs sont disponibles en « artifact » du run.
+# - Quand une publication (release) est publiée sur GitHub : les deux installeurs sont
+#   ajoutés à cette publication, là où le site les cherche.
+name: Installeurs
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  pull_request:
+    paths:
+      - "installeur/**"
+      - ".github/workflows/installeurs.yml"
+      - "orbit/src-tauri/**"
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: installeurs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Rust (toolchain de rust-toolchain.toml)
+        run: rustup show active-toolchain
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            orbit/src-tauri -> target
+
+      - name: Cache SDL3 + FFmpeg LGPL
+        uses: actions/cache@v4
+        with:
+          path: third_party/.cache
+          key: third-party-${{ hashFiles('scripts/setup.ps1') }}
+
+      - name: Dépendances natives (SDL3, FFmpeg LGPL)
+        run: .\scripts\setup.ps1
+
+      - name: Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Version
+        id: version
+        run: |
+          # Numéro unique pour les deux installeurs : celui de l'appli (tauri.conf.json)
+          $v = (Get-Content orbit\src-tauri\tauri.conf.json -Raw | ConvertFrom-Json).version
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Construction des installeurs
+        run: .\installeur\construire.ps1 -Version "${{ steps.version.outputs.version }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installeurs-orbit-${{ steps.version.outputs.version }}
+          path: installeur/sortie/*.exe
+          if-no-files-found: error
+
+      - name: Ajout à la publication
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ github.event.release.tag_name }}" `
+            installeur\sortie\ORBIT-Recepteur-Setup.exe installeur\sortie\ORBIT-Hote-Setup.exe `
+            --clobber --repo "${{ github.repository }}"

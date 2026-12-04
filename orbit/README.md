@@ -11,6 +11,12 @@ L'interface n'appelle que le pont (`http://127.0.0.1:47900`, protégé par un je
 à chaque lancement). Le pont réutilise `cgclient.py` : détection mDNS, appairage SPAKE2,
 HTTPS avec empreinte épinglée, Wake-on-LAN.
 
+## 0. Installer sans rien compiler
+
+Le plus simple : `ORBIT-Recepteur-Setup.exe` (publications GitHub du dépôt, ou construit par
+`installeur/`, voir `installeur/README.md`). Il installe l'appli, le lecteur et son propre
+Python : les sections 1 à 3 ne servent que pour développer.
+
 ## 1. Prérequis (une seule fois, sur le portable)
 
 1. **Python 3.11+** (déjà installé) puis, dans le dossier `bridge` :

@@ -1,0 +1,21 @@
+ORBIT - composants tiers et licences
+====================================
+
+ORBIT est un projet de cloud gaming maison : https://github.com/Celestin-pro/ORBIT
+Il n'embarque aucun logiciel sous licence GPL.
+
+Composants distribués avec cet installeur :
+
+- FFmpeg (libavcodec, libavformat, libavutil, libswresample) : LGPL 2.1 ou ultérieure.
+  Builds « lgpl-shared » de BtbN (https://github.com/BtbN/FFmpeg-Builds), utilisés tels
+  quels sous forme de DLL : vous pouvez les remplacer par une autre version compatible.
+  Texte de la licence : FFmpeg-LGPL.txt. Sources : https://ffmpeg.org/download.html
+- SDL3 (portable seulement) : licence zlib, voir SDL3-zlib.txt.
+- Python (dossier python\) : licence PSF, voir python\LICENSE.txt.
+- Bibliothèques Python (dossier python\Lib\site-packages, licence de chacune dans son
+  dossier *.dist-info) : FastAPI, Uvicorn, Pydantic (MIT/BSD), zeroconf (LGPL 2.1,
+  utilisée telle quelle et remplaçable), spake2, cryptography, psutil, numpy,
+  PyAudioWPatch, sounddevice (MIT, BSD ou Apache 2.0).
+
+La liste détaillée (dont les crates Rust compilées dans les exécutables) est dans
+THIRD_PARTY.md.
