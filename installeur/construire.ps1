@@ -129,6 +129,8 @@ finally { Pop-Location }
 Write-Etape '4. Appli Tauri + installeur du portable (NSIS)'
 Push-Location (Join-Path $Racine 'orbit')
 try {
+    # @tauri-apps/api doit rester sur la même version mineure que la crate tauri de
+    # src-tauri/Cargo.lock (sinon `tauri build` refuse) : d'où le « ~2.12.0 » de package.json.
     Invoke-Commande npm @('install', '--no-audit', '--no-fund')
     Invoke-Commande npx @('tauri', 'build', '--config', 'src-tauri/tauri.installeur.conf.json')
 }
