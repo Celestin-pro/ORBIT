@@ -1,0 +1,17 @@
+ORBIT : vos jeux PC, partout chez vous
+======================================
+
+Ce dossier contient les deux installeurs d'ORBIT.
+
+1. Sur le PC de jeu (PC fixe, carte NVIDIA) : lancez ORBIT-Hote-Setup.exe.
+   L'hôte s'installe et démarrera tout seul à chaque ouverture de session.
+
+2. Sur le PC portable : lancez ORBIT-Recepteur-Setup.exe.
+   L'appli ORBIT s'ouvre à la fin de l'installation et retrouve le PC de jeu
+   sur le réseau. Appairez-le une fois avec le code à 6 chiffres, puis jouez.
+
+Les installeurs ne sont pas encore signés : si Windows affiche « Windows a protégé
+votre ordinateur », cliquez sur « Informations complémentaires », puis sur
+« Exécuter quand même ».
+
+Code source et aide : https://github.com/Celestin-pro/ORBIT

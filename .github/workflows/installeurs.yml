@@ -1,10 +1,11 @@
 # Construit les installeurs Windows d'ORBIT (voir installeur/README.md) :
-#   ORBIT-Recepteur-Setup.exe (PC portable) et ORBIT-Hote-Setup.exe (PC fixe).
+#   ORBIT-Recepteur-Setup.exe (PC portable) et ORBIT-Hote-Setup.exe (PC fixe), plus
+#   ORBIT-Windows.zip qui contient les deux (c'est le fichier que télécharge le site).
 #
 # - À chaque poussée sur main, et à la demande (onglet Actions > « Installeurs » > Run
 #   workflow) : les installeurs sont disponibles en « artifact » du run.
 # - Quand une publication (release) est publiée sur GitHub : les deux installeurs sont
-#   ajoutés à cette publication, là où le site les cherche.
+#   ajoutés à cette publication avec le zip, là où le site les cherche.
 name: Installeurs
 
 on:
@@ -79,6 +80,17 @@ jobs:
       - name: Construction des installeurs
         run: .\installeur\construire.ps1 -Version "${{ steps.version.outputs.version }}"
 
+      - name: Archive ORBIT-Windows.zip (les deux installeurs)
+        run: |
+          # Un seul fichier à télécharger depuis le site : les deux installeurs + la notice.
+          $zip = "installeur\sortie\ORBIT-Windows.zip"
+          if (Test-Path $zip) { Remove-Item $zip }
+          Compress-Archive -Path `
+            installeur\sortie\ORBIT-Recepteur-Setup.exe, `
+            installeur\sortie\ORBIT-Hote-Setup.exe, `
+            installeur\LISEZMOI-zip.txt `
+            -DestinationPath $zip -CompressionLevel Optimal
+
       - uses: actions/upload-artifact@v4
         with:
           name: installeurs-orbit-${{ steps.version.outputs.version }}
@@ -91,5 +103,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload "${{ github.event.release.tag_name }}" `
+            installeur\sortie\ORBIT-Windows.zip `
             installeur\sortie\ORBIT-Recepteur-Setup.exe installeur\sortie\ORBIT-Hote-Setup.exe `
             --clobber --repo "${{ github.repository }}"

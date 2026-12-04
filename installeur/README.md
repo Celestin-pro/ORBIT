@@ -4,6 +4,7 @@
 |---|---|---|---|
 | `ORBIT-Recepteur-Setup.exe` | portable | appli ORBIT (Tauri), pont Python, orbit-player + DLL (FFmpeg LGPL, SDL3), Python embarqué | bundler NSIS de Tauri |
 | `ORBIT-Hote-Setup.exe` | fixe | agent (host/*.py), orbit-sender + DLL FFmpeg LGPL, Python embarqué, tâche planifiée, pare-feu | Inno Setup 6 |
+| `ORBIT-Windows.zip` | les deux | les deux installeurs + `LISEZMOI-zip.txt` ; ajouté aux publications, c'est le fichier que télécharge le site | `Compress-Archive` |
 
 Rien d'autre à installer : ni Python, ni Rust, ni FFmpeg. Chaque installeur apporte son
 propre Python (`python\` dans le dossier d'installation) avec les bibliothèques déjà en
@@ -36,7 +37,7 @@ installeurs sur un runner Windows de GitHub.
   les « Artifacts » du run.
 - **Publier une version** : mettre le numéro dans `orbit/src-tauri/tauri.conf.json` (et
   `orbit/package.json`), puis créer une publication sur GitHub (Releases > Draft a new release,
-  étiquette `v0.4.0` par exemple) et la publier. Le workflow ajoute les deux `.exe` à la
+  étiquette `v0.4.0` par exemple) et la publier. Le workflow ajoute les deux `.exe` et `ORBIT-Windows.zip` à la
   publication en une vingtaine de minutes ; le site les trouve tout seul.
 
 **À la main** (PC Windows avec Rust MSVC, LLVM, Python 3.12, Node.js LTS, Inno Setup 6) :
@@ -56,6 +57,7 @@ Résultat dans `installeur\sortie\`.
 | `hote.iss` | script Inno Setup du fixe |
 | `hote-config.ps1` | pare-feu + tâche planifiée + démarrage, appelé par l'installeur du fixe (et à la désinstallation) |
 | `LISEZMOI-licences.txt` | notice des licences copiée dans `licences\` |
+| `LISEZMOI-zip.txt` | notice de `ORBIT-Windows.zip` : quel installeur sur quel PC |
 | `../orbit/src-tauri/tauri.installeur.conf.json` | ajouts à la config Tauri pour l'installeur (ressources, mode machine, français) |
 | `../orbit/src-tauri/installeur-hooks.nsh` | règles du pare-feu du portable (NSIS) |
 
