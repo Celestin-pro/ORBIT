@@ -91,13 +91,13 @@ try {
             $user = Get-UtilisateurSession
             Write-Host "  utilisateur : $user"
             Stop-Agent
-            $action = New-ScheduledTaskAction -Execute $pyw -Argument "`"$agent`"" -WorkingDirectory $Dossier
+            $tacheAction = New-ScheduledTaskAction -Execute $pyw -Argument "`"$agent`"" -WorkingDirectory $Dossier
             $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
             # Session interactive (obligatoire pour capturer l'écran) + droits élevés (jeux lancés en admin)
             $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
             $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
                 -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-            Register-ScheduledTask -TaskName $Tache -Action $action -Trigger $trigger -Principal $principal `
+            Register-ScheduledTask -TaskName $Tache -Action $tacheAction -Trigger $trigger -Principal $principal `
                 -Settings $settings -Description 'Agent ORBIT (cloud gaming maison)' -Force | Out-Null
 
             Write-Host '[3/3] Démarrage'
