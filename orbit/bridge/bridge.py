@@ -260,6 +260,9 @@ class Runner:
 
         # 5. boucle de vie : heartbeat + surveillance de la fenêtre vidéo
         reported = set()
+        # Vrai si c'est le PC fixe qui a mis fin à la session (portable resté muet, Wi-Fi
+        # coupé) : le jeu reste alors ouvert là-bas pour pouvoir être repris
+        agent_ended = False
         while not self.stop_evt.wait(3):
             if self.procs["video"].poll() is not None:
                 break          # fenêtre vidéo fermée par l'utilisateur
@@ -275,11 +278,12 @@ class Runner:
             except cg.AgentError as e:
                 with self.lock:
                     self.state["warnings"].append(f"session terminée par le PC fixe : {e.detail}")
+                agent_ended = True
                 break
             except OSError:
                 with self.lock:
                     self.state["warnings"].append("PC fixe momentanément injoignable")
-        self._teardown(h)
+        self._teardown(h, close_game=not agent_ended)
 
     def stop(self):
         self.stop_evt.set()
@@ -287,7 +291,7 @@ class Runner:
             if self.state["phase"] in ("starting", "streaming"):
                 self.state["phase"] = "stopping"
 
-    def _teardown(self, h):
+    def _teardown(self, h, close_game=True):
         with self.lock:
             if self.state["phase"] not in ("error",):
                 self.state["phase"] = "stopping"
@@ -300,7 +304,9 @@ class Runner:
         hid = self.state.get("host_id")
         if hid:
             try:
-                cg.agent_for(host_entry(hid)).request("POST", "/session/stop", timeout=5)
+                # Fin voulue par le joueur : l'agent ferme aussi le jeu qu'il a lancé
+                path = "/session/stop" + ("" if close_game else "?close_game=false")
+                cg.agent_for(host_entry(hid)).request("POST", path, timeout=5)
             except Exception:
                 pass      # l'agent s'arrêtera seul faute de heartbeat
         for p in self.procs.values():
