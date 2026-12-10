@@ -271,8 +271,8 @@ class SessionManager:
         self.client_ip = self.client_id = None
         self.started = self.last_heartbeat = 0.0
         self.end_reason = None
-        # Appelé à chaque fin de session (arrêt demandé, portable muet, nouvelle session) :
-        # create_app y branche la fermeture du jeu lancé par ORBIT
+        # Appelé quand le portable termine lui-même la session (create_app y branche la
+        # fermeture du jeu lancé par ORBIT)
         self.on_end = None
         threading.Thread(target=self._watchdog, daemon=True).start()
 
@@ -298,11 +298,14 @@ class SessionManager:
                 return True
         return False
 
-    def stop(self, reason="arrêt demandé"):
+    def stop(self, reason="arrêt demandé", close_game=False):
         with self.lock:
-            self._stop_locked(reason)
+            self._stop_locked(reason, close_game)
 
-    def _stop_locked(self, reason):
+    def _stop_locked(self, reason, close_game=False):
+        """close_game : fermer aussi le jeu. Seulement quand le joueur termine lui-même la
+        session ; une coupure Wi-Fi (portable muet) laisse le jeu ouvert pour qu'il puisse
+        le reprendre."""
         if not self.procs:
             return
         for name, (p, f) in self.procs.items():
@@ -317,7 +320,7 @@ class SessionManager:
         self.procs.clear()
         self.end_reason = reason
         log(f"[session] arrêtée : {reason}")
-        if self.on_end:
+        if close_game and self.on_end:
             try:
                 self.on_end(reason)
             except Exception as e:      # la fin de session ne doit jamais échouer à cause du jeu
@@ -396,9 +399,9 @@ def create_app(cfg, pairing, fingerprint):
     pin_proc = {"p": None}
 
     def close_launched_game(reason):
-        """Fin de session : on ferme le jeu lancé par ORBIT, pour ne jamais avoir deux jeux
-        ouverts en même temps sur le PC fixe. Un jeu lancé à la main (session « bureau ») n'est
-        pas touché : seul celui que l'agent a lancé est fermé."""
+        """Le joueur a terminé la session : on ferme le jeu lancé par ORBIT, pour ne jamais
+        avoir deux jeux ouverts en même temps sur le PC fixe. Un jeu lancé à la main n'est pas
+        touché : seul celui que l'agent a lancé est fermé."""
         gid = library.current
         if not gid:
             return
@@ -503,7 +506,7 @@ def create_app(cfg, pairing, fingerprint):
 
     @app.post("/session/stop")
     def session_stop(cid: str = Depends(auth)):
-        sessions.stop("arrêt demandé par le portable")
+        sessions.stop("arrêt demandé par le portable", close_game=True)
         return sessions.info()
 
     @app.get("/session")
@@ -531,6 +534,20 @@ def create_app(cfg, pairing, fingerprint):
 
     @app.post("/games/{game_id}/launch")
     def game_launch(game_id: str, cid: str = Depends(auth)):
+        # Un autre jeu lancé par ORBIT est resté ouvert (session coupée par le Wi-Fi) : on le
+        # ferme avant d'en lancer un nouveau. Relancer le même jeu le laisse tel quel.
+        previous = library.current
+        if previous and previous != game_id:
+            try:
+                n = library.stop(previous)
+                log(f"[jeux] {previous} fermé avant de lancer {game_id} : {n} processus")
+            except KeyError:
+                pass
+        elif previous == game_id:
+            g = library.get(game_id)
+            if g and library._game_processes(g):
+                log(f"[jeux] {g['name']} tourne déjà : on reprend la partie")
+                return {"launched": game_id, "name": g["name"], "already_running": True}
         try:
             g = library.launch(game_id)
         except KeyError:
