@@ -140,7 +140,9 @@ export default function App() {
       onPrevTab: () => tabIndex >= 0 && setView(TABS[(tabIndex + TABS.length - 1) % TABS.length][0]),
       onNextTab: () => tabIndex >= 0 && setView(TABS[(tabIndex + 1) % TABS.length][0]),
       onBack: () => {
-        if (inSession) return session.phase === "error" ? dismiss() : stop();
+        // Pendant une session, B appartient au jeu : il ne doit pas l'arrêter si la fenêtre
+        // ORBIT a encore le focus (on termine avec le bouton Accueil de la manette ou la souris)
+        if (inSession) return session.phase === "error" ? dismiss() : undefined;
         if (view === "hosts" && host) setView("home");
         else if (view !== "home" && host) setView("home");
       },
