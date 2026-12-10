@@ -38,7 +38,7 @@ export default function Library({ hostId, hostName, games, onPlay }) {
       <div className="grid">
         {shown.map((g) => (
           <div className="grid-item" key={g.id}>
-            <Tile hostId={hostId} game={g} wide onClick={() => onPlay(g)} />
+            <Tile hostId={hostId} game={g} onClick={() => onPlay(g)} />
             <span className="grid-name">{g.name}</span>
             <span className="grid-src">{SOURCE_LABEL[g.source] || g.source}</span>
           </div>

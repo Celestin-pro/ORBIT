@@ -1,10 +1,12 @@
-/* ORBIT – thème repris de la maquette (fond nuit, accent cyan) */
+/* ORBIT – thème « Orbite » : espace profond, étoiles, accent cyan */
 :root {
-  --bg: #0b0e14;
-  --surface: #141925;
-  --surface-2: #1b2130;
-  --line: #252c3b;
-  --line-2: #333b4d;
+  --bg: #04060c;
+  --surface: rgba(20, 28, 44, 0.62);
+  --surface-2: rgba(30, 40, 60, 0.7);
+  --line: rgba(120, 170, 220, 0.14);
+  --line-2: rgba(140, 190, 240, 0.24);
+  --accent-2: #7b8cff;
+  --glow: rgba(76, 201, 240, 0.45);
   --text: #e8ecf4;
   --text-2: #c3cad8;
   --muted: #9aa4b8;
@@ -23,7 +25,8 @@
 html, body, #root { height: 100%; }
 body {
   margin: 0;
-  background: var(--bg);
+  /* ciel : lueur bleutée en bas (la « planète »), noir profond en haut */
+  background: radial-gradient(ellipse 90% 60% at 50% 115%, #10324a 0, #071322 40%, var(--bg) 75%) fixed var(--bg);
   color: var(--text);
   font-family: var(--body);
   overflow: hidden;
@@ -35,36 +38,50 @@ button { cursor: pointer; }
 h1, h2 { font-family: var(--display); margin: 0; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
-.brand { font-family: var(--display); font-weight: 700; letter-spacing: 0.18em; font-size: 22px; }
+.brand { font-family: var(--display); font-weight: 700; letter-spacing: 0.22em; font-size: 22px; }
 .brand.big { font-size: 44px; }
 .eyebrow { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
 
 /* Focus visible : indispensable à la manette */
 [data-nav]:focus { outline: none; }
-[data-nav]:focus-visible, [data-nav]:focus { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--accent); }
+[data-nav]:focus-visible, [data-nav]:focus { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--accent), 0 0 28px 4px var(--glow); }
+
+/* ---------------------------------------------------------------- fond étoilé */
+.starfield { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+#root > main, #root > .app { position: relative; z-index: 1; }
 
 /* ---------------------------------------------------------------- structure */
 .app { height: 100%; display: flex; flex-direction: column; position: relative; }
 .app > main { flex: 1; min-height: 0; }
 .topbar {
   position: relative; z-index: 3;
-  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
-  padding: 24px var(--pad) 0;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 16px;
+  padding: 22px var(--pad) 0;
 }
-.topbar-left, .topbar-right { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
-.topbar-left { gap: 40px; }
-.tabs { display: flex; gap: 8px; }
+.topbar-left, .topbar-right { display: flex; align-items: center; gap: 18px; min-height: 40px; }
+.topbar-right { justify-content: flex-end; }
+.topbar-center { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.topbar-center .brand { font-size: 20px; color: #9fe6ff; text-shadow: 0 0 18px rgba(76, 201, 240, 0.55); }
+.tabs { display: flex; gap: 26px; }
 .tab {
-  padding: 10px 18px; border-radius: 999px; border: 0; background: transparent;
-  color: var(--text-2); font-weight: 500; font-size: 15px;
+  position: relative; padding: 6px 4px 10px; border-radius: 6px; border: 0; background: transparent;
+  color: #7d8aa3; font-weight: 500; font-size: 15px; transition: color 160ms ease;
 }
-.tab.is-on { background: var(--text); color: var(--bg); font-weight: 600; }
+.tab::after {
+  content: ""; position: absolute; left: 50%; bottom: 0; width: 0; height: 2px; border-radius: 2px;
+  background: var(--accent); box-shadow: 0 0 10px var(--accent); transition: width 200ms ease, left 200ms ease;
+}
+.tab.is-on { color: var(--text); font-weight: 600; }
+.tab.is-on::after { left: 0; width: 100%; }
+/* focus d'un onglet : texte lumineux plutôt qu'un cadre */
+.tab[data-nav]:focus { box-shadow: none; color: #9fe6ff; text-shadow: 0 0 14px var(--glow); }
+.tab[data-nav]:focus::after { left: 0; width: 100%; }
 .host-pill {
   display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 999px;
-  background: rgba(20, 25, 37, 0.85); border: 1px solid var(--line); font-size: 13px;
+  background: var(--surface); border: 1px solid var(--line); font-size: 13px; backdrop-filter: blur(10px);
 }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #4a5366; flex: none; }
-.status-dot.on { background: var(--ok); }
+.status-dot.on { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
 .status-dot.off { background: var(--danger); }
 .clock { font-family: var(--display); font-size: 18px; font-weight: 500; }
 
@@ -79,8 +96,14 @@ h1, h2 { font-family: var(--display); margin: 0; }
   display: inline-flex; align-items: center; gap: 10px; padding: 14px 26px; border-radius: 12px;
   font-weight: 700; font-size: 17px; border: 1px solid transparent; min-height: 48px;
 }
-.btn-primary { background: var(--accent); color: var(--accent-ink); }
-.btn-ghost { background: rgba(232, 236, 244, 0.08); border-color: var(--line-2); color: var(--text); font-weight: 600; }
+.btn { transition: transform 140ms ease, box-shadow 140ms ease; }
+.btn-primary, .btn-launch {
+  background: linear-gradient(90deg, var(--accent), var(--accent-2)); color: var(--accent-ink);
+  box-shadow: 0 0 36px rgba(76, 201, 240, 0.35);
+}
+.btn-launch { border-radius: 999px; padding: 14px 34px; }
+.btn-launch .glyph { background: var(--accent-ink) !important; color: var(--accent); }
+.btn-ghost { border-radius: 999px; backdrop-filter: blur(10px); background: rgba(232, 236, 244, 0.07); border-color: var(--line-2); color: var(--text); font-weight: 600; }
 .btn:disabled { opacity: 0.5; cursor: default; }
 .link { background: none; border: 0; color: var(--accent); font-size: 14px; padding: 6px 4px; border-radius: 6px; }
 .pill {
@@ -121,32 +144,70 @@ h1, h2 { font-family: var(--display); margin: 0; }
   line-height: 1.15; color: #fff; text-align: left;
 }
 
-/* ---------------------------------------------------------------- accueil */
-.home { position: relative; display: flex; flex-direction: column; min-height: 0; }
-.hero-art { position: absolute; top: -90px; right: 0; width: 66%; height: 72vh; z-index: 0; }
-.hero-art .art { align-items: stretch; }
-.hero-scrim {
-  position: absolute; top: -90px; right: 0; left: 0; height: 72vh; z-index: 1; pointer-events: none;
-  background:
-    linear-gradient(90deg, var(--bg) 34%, rgba(11, 14, 20, 0.7) 52%, rgba(11, 14, 20, 0) 80%),
-    linear-gradient(180deg, rgba(11, 14, 20, 0) 55%, var(--bg) 100%);
-}
-.hero { position: relative; z-index: 2; padding: 6vh var(--pad) 0; max-width: 620px; display: flex; flex-direction: column; gap: 14px; }
-.hero h1 { font-size: clamp(36px, 5vw, 60px); line-height: 1.02; font-weight: 700; }
-.hero-actions { display: flex; gap: 12px; margin-top: 16px; flex-wrap: wrap; justify-content: inherit; }
+/* ---------------------------------------------------------------- accueil « Orbite » */
+.home { position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.home > .hints { margin-top: auto; position: relative; z-index: 2; }
 
-.row { position: relative; z-index: 2; margin-top: auto; padding: 0 var(--pad); display: flex; flex-direction: column; gap: 14px; }
-.row-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.row-head h2 { font-family: var(--body); font-size: 16px; font-weight: 600; color: var(--text-2); }
-.row-tiles { display: flex; gap: 18px; align-items: flex-end; overflow-x: auto; padding: 18px 14px 14px; margin: -10px -14px 0; scrollbar-width: none; }
-.row-tiles::-webkit-scrollbar { display: none; }
+/* halo : l'image du jeu sélectionné, floutée, qui apparaît en fondu */
+.aura {
+  position: absolute; left: 10%; right: 10%; top: -12%; height: 80%; z-index: 0; pointer-events: none;
+  opacity: 0.22; filter: blur(60px) saturate(1.4); animation: fade-in 600ms ease;
+  -webkit-mask-image: radial-gradient(closest-side, #000 30%, transparent);
+  mask-image: radial-gradient(closest-side, #000 30%, transparent);
+}
+.aura .art { align-items: stretch; }
+@keyframes fade-in { from { opacity: 0; } }
+
+/* la planète : un grand arc lumineux en bas de l'écran */
+.planet {
+  position: absolute; left: 50%; bottom: -118vh; width: 170vw; height: 150vh; margin-left: -85vw; z-index: 0;
+  border-radius: 50%; pointer-events: none;
+  border-top: 1px solid rgba(76, 201, 240, 0.35);
+  background: radial-gradient(ellipse at 50% 0%, rgba(30, 90, 130, 0.35), rgba(4, 10, 20, 0.9) 45%);
+  box-shadow: 0 -10px 80px rgba(76, 201, 240, 0.18), inset 0 20px 80px rgba(76, 201, 240, 0.12);
+}
+
+/* l'orbite : chaque jaquette est placée à partir de --k (décalage signé par rapport au centre) */
+.orbit {
+  --w: clamp(140px, min(14vw, 30vh), 260px);
+  --step: calc(var(--w) * 1.08);
+  position: relative; z-index: 2; flex: 1; min-height: calc(var(--w) * 1.7);
+  display: flex; justify-content: center; align-items: center;
+}
+.orbit-card {
+  position: absolute; width: var(--w); aspect-ratio: 2 / 3; padding: 0; border: 0; border-radius: 16px;
+  overflow: hidden; background: var(--surface); transform-origin: 50% 140%;
+  transform:
+    translateX(calc(var(--k) * var(--step)))
+    translateY(calc(var(--drop) * var(--w) * 0.1))
+    rotate(calc(var(--k) * 5deg))
+    scale(calc(1 - var(--a) * 0.09));
+  transition: transform 420ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 300ms ease, box-shadow 300ms ease;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+.orbit-card.is-selected {
+  transform: translateY(calc(var(--w) * -0.06)) scale(1.14);
+  box-shadow: 0 0 0 3px #fff, 0 0 70px 10px var(--glow), 0 30px 60px rgba(0, 0, 0, 0.6);
+}
+.orbit-card.is-selected:focus { box-shadow: 0 0 0 3px #fff, 0 0 0 7px var(--accent), 0 0 80px 14px var(--glow), 0 30px 60px rgba(0, 0, 0, 0.6); }
+.orbit-card:not(.is-selected):hover { filter: brightness(1.15); }
+
+.orbit-info { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 0 var(--pad); }
+.orbit-info h1 { font-size: clamp(30px, 3.6vw, 50px); line-height: 1.05; text-shadow: 0 4px 30px rgba(0, 0, 0, 0.6); animation: rise 360ms ease; }
+.orbit-info p { margin: 0; }
+.hero-actions { display: flex; gap: 12px; margin-top: 14px; flex-wrap: wrap; justify-content: center; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
 .tile {
   flex: none; width: 150px; aspect-ratio: 2 / 3; padding: 0; border: 0; border-radius: 14px; overflow: hidden;
-  background: var(--surface); opacity: 0.82; transition: transform 140ms ease, opacity 140ms ease;
+  background: var(--surface); transition: transform 160ms ease, box-shadow 160ms ease;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
 }
-.tile.is-selected, .tile:focus { opacity: 1; transform: scale(1.08); }
-.tile-wide { width: 100%; aspect-ratio: 46 / 21.5; transform: none !important; opacity: 1; }
+.tile:focus, .tile:hover { transform: translateY(-4px) scale(1.04); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
 
 /* ---------------------------------------------------------------- bibliothèque */
 .library { display: flex; flex-direction: column; min-height: 0; }
@@ -159,10 +220,10 @@ h1, h2 { font-family: var(--display); margin: 0; }
 .filters { display: flex; gap: 8px; flex-wrap: wrap; }
 .grid {
   flex: 1; min-height: 0; overflow-y: auto; padding: 26px var(--pad) 8px;
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 22px 20px; align-content: start;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 26px 22px; align-content: start;
 }
 .grid-item { display: flex; flex-direction: column; gap: 6px; }
-.grid-item .tile { border-radius: 12px; }
+.grid-item .tile { width: 100%; border-radius: 12px; }
 .grid-name { font-size: 14px; font-weight: 600; }
 .grid-src { font-size: 12px; color: var(--muted); }
 
@@ -171,7 +232,7 @@ h1, h2 { font-family: var(--display); margin: 0; }
 .settings h1 { font-size: 36px; margin-bottom: 18px; }
 .settings-cols { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; }
 .card {
-  flex: 1 1 340px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
+  flex: 1 1 340px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; backdrop-filter: blur(14px);
   padding: 22px; display: flex; flex-direction: column; gap: 16px;
 }
 .card h2 { font-size: 18px; }
@@ -189,10 +250,10 @@ h1, h2 { font-family: var(--display); margin: 0; }
 .host-list { display: flex; gap: 16px; flex-wrap: wrap; }
 .host-card {
   width: 280px; min-height: 120px; padding: 20px; border-radius: 16px; text-align: left;
-  background: var(--surface); border: 1px solid var(--line); display: grid;
+  background: var(--surface); border: 1px solid var(--line); display: grid; backdrop-filter: blur(14px);
   grid-template-columns: auto 1fr; grid-template-rows: auto auto; gap: 6px 12px; align-items: center;
 }
-.host-card.is-on { border-color: var(--accent); }
+.host-card.is-on { border-color: var(--accent); box-shadow: 0 0 30px rgba(76, 201, 240, 0.2); }
 .host-card .host-name { font-family: var(--display); font-weight: 600; font-size: 20px; }
 .host-card .muted { grid-column: 1 / -1; font-size: 13px; }
 .hosts .hints { margin-top: auto; padding-left: 0; padding-right: 0; }
@@ -221,11 +282,11 @@ h1, h2 { font-family: var(--display); margin: 0; }
 
 /* ---------------------------------------------------------------- lancement */
 .launch { height: 100%; position: relative; display: flex; overflow: hidden; }
-.launch-art { position: absolute; inset: 0; }
+.launch-art { position: absolute; inset: 0; opacity: 0.6; }
 .launch-art .art { align-items: stretch; }
 .launch-scrim {
   position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(90deg, var(--bg) 0%, rgba(11, 14, 20, 0.92) 45%, rgba(11, 14, 20, 0.55) 100%);
+  background: linear-gradient(90deg, var(--bg) 0%, rgba(4, 6, 12, 0.88) 45%, rgba(4, 6, 12, 0.35) 100%);
 }
 .launch-panel {
   position: relative; z-index: 1; width: min(640px, 100%); padding: 64px var(--pad) 44px clamp(24px, 7.5vw, 96px);
@@ -251,14 +312,14 @@ h1, h2 { font-family: var(--display); margin: 0; }
 .dot-error { background: var(--danger); border: 0; color: var(--accent-ink); font-weight: 800; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 10px rgba(76, 201, 240, 0.05); } }
 .progress { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; width: min(420px, 100%); }
-.progress > div { height: 100%; background: var(--accent); border-radius: 999px; transition: width 400ms ease; }
+.progress > div { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); box-shadow: 0 0 12px var(--accent); border-radius: 999px; transition: width 400ms ease; }
 .ingame p { margin: 0 0 10px; line-height: 1.5; color: var(--text-2); }
 .warnings { margin: 0; padding: 12px 16px 12px 32px; border-radius: 12px; background: rgba(245, 196, 81, 0.08); color: var(--warn); font-size: 13px; }
 .launch-actions { margin-top: auto; display: flex; gap: 12px; align-items: center; }
 
 @media (max-width: 760px) {
-  .hero-art { width: 100%; opacity: 0.45; }
-  .topbar-left { gap: 16px; }
+  .topbar { grid-template-columns: 1fr; justify-items: center; }
+  .topbar-left, .topbar-right { justify-content: center; }
 }
 
 .status-dot.inline { display: inline-block; margin-right: 6px; vertical-align: 1px; }

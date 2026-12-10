@@ -28,6 +28,10 @@ export function moveFocus(dir) {
   const els = focusables();
   const cur = document.activeElement;
   if (!els.includes(cur)) return els[0]?.focus();
+  // Un composant peut gérer lui-même un déplacement (ex. le carrousel de l'accueil, dont
+  // les jaquettes bougent) : il écoute « orbit-nav » et appelle preventDefault().
+  const ev = new CustomEvent("orbit-nav", { detail: dir, bubbles: true, cancelable: true });
+  if (!cur.dispatchEvent(ev)) return;
   const a = cur.getBoundingClientRect();
   const ax = a.left + a.width / 2;
   const ay = a.top + a.height / 2;

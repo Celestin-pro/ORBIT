@@ -79,7 +79,10 @@ export default function Launch({ hostId, session, onStop, onDismiss }) {
             <p>
               Le jeu s'affiche dans la fenêtre de streaming. <strong>Ctrl+Alt+Shift+Z</strong> capture ou rend le clavier et la souris.
             </p>
-            <p className="muted">Ferme la fenêtre de streaming (Échap ou Q) ou utilise le bouton ci-dessous pour terminer.</p>
+            <p className="muted">
+              Pour revenir ici : maintiens le <strong>bouton Accueil</strong> de la manette (ou Select + Start), ou fais{" "}
+              <strong>Ctrl+Alt+Shift+Q</strong> au clavier.
+            </p>
           </div>
         )}
 
