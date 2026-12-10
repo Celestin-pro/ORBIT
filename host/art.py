@@ -6,7 +6,9 @@ header = bandeau horizontal) :
   2. le cache de l'agent (DATA/art), rempli par les téléchargements précédents ;
   3. un téléchargement depuis le CDN de Steam. Pour un jeu qui ne vient pas de Steam
      (Epic, Rockstar, Ubisoft, GOG, perso), on cherche d'abord son numéro Steam par son nom
-     dans la boutique Steam : la plupart des jeux y existent, et leurs images sont les mêmes.
+     dans la boutique Steam : la plupart des jeux y existent, et leurs images sont les mêmes ;
+  4. pour la jaquette d'un jeu absent de Steam (Fortnite, League of Legends, VALORANT…) :
+     l'image de l'article Wikipédia (anglais) du jeu.
 
 Le téléchargement se fait ici, sur le PC fixe (Ethernet), et pas dans l'appli du portable :
 - Steam a changé l'adresse de ses images en 2024 (dossier store_item_assets, parfois avec
@@ -33,6 +35,10 @@ CDN_BASES = (
 )
 SEARCH_URL = "https://store.steampowered.com/api/storesearch/?term={term}&l=english&cc=US"
 DETAILS_URL = "https://store.steampowered.com/api/appdetails?appids={appid}&filters=basic"
+# pilicense=any : les jaquettes sont des images non libres, exclues par défaut par l'API
+WIKI_URL = ("https://en.wikipedia.org/w/api.php?action=query&format=json&redirects=1"
+            "&generator=search&gsrlimit=5&gsrsearch={term}&prop=pageimages"
+            "&piprop=thumbnail&pithumbsize=600&pilicense=any")
 TIMEOUT = 4               # secondes par requête : l'appli attend la réponse
 RETRY_MISS = 3600         # une image introuvable est recherchée à nouveau au bout d'une heure
 RETRY_LOOKUP = 7 * 86400  # un nom introuvable dans la boutique : nouvel essai au bout de 7 jours
@@ -64,6 +70,20 @@ def pick_steam_app(name, items):
     return None
 
 
+def pick_wiki_image(name, pages):
+    """Parmi les articles trouvés (dans l'ordre de la recherche), le premier dont le titre
+    commence par le nom du jeu et qui a une image. « Overwatch » -> « Overwatch 2 » accepté."""
+    wanted = norm_name(name)
+    if not wanted:
+        return None
+    for page in sorted(pages, key=lambda p: p.get("index", 0)):
+        title = norm_name(re.sub(r"\(.*?\)", "", page.get("title", "")))
+        thumb = (page.get("thumbnail") or {}).get("source")
+        if thumb and (title == wanted or title.startswith(wanted + " ")):
+            return thumb
+    return None
+
+
 def image_ext(data):
     """Extension selon le contenu (JPEG / PNG / WebP), None si ce n'est pas une image."""
     if data[:3] == b"\xff\xd8\xff":
@@ -90,7 +110,7 @@ class ArtResolver:
         self.dir = cache_dir
         self.fetch = fetch
         self.lookup_file = cache_dir / "steam_lookup.json"
-        self.misses = {}            # (appid, kind) -> date du dernier échec
+        self.misses = {}            # nom du fichier en cache -> date du dernier échec
         self.locks = {}             # une requête à la fois par image
         self.guard = threading.Lock()
         self.lookup = {}
@@ -100,29 +120,68 @@ class ArtResolver:
             pass
 
     # ------------------------------------------------------------ numéro Steam
+    def art_names(self, game):
+        """Noms sous lesquels chercher les images : nom affiché, puis noms de secours fournis
+        par la détection (ex. dossier « Grand Theft Auto V Enhanced » pour « GTAV Enhanced »)."""
+        names = [game.get("art_name") or game["name"]] + list(game.get("search_names", []))
+        return [n for i, n in enumerate(names) if n and n not in names[:i]]
+
     def steam_appid(self, game):
         if game["source"] == "steam":
             return int(game["id"].split(":", 1)[1])
-        key = norm_name(game["name"])
+        for name in self.art_names(game):
+            appid = self._steam_lookup(name)
+            if appid:
+                return appid
+        return None
+
+    def _steam_lookup(self, name):
+        key = norm_name(name)
         hit = self.lookup.get(key)
         if hit and (hit.get("appid") or time.time() - hit.get("ts", 0) < RETRY_LOOKUP):
             return hit.get("appid") or None
-        data = self.fetch(SEARCH_URL.format(term=urllib.parse.quote(game["name"])))
+        data = self.fetch(SEARCH_URL.format(term=urllib.parse.quote(name)))
         if data is None:
             return None             # pas de réseau : on ne mémorise rien, nouvel essai plus tard
         try:
             items = json.loads(data).get("items", [])
         except ValueError:
             items = []
-        appid = pick_steam_app(game["name"], items)
+        appid = pick_steam_app(name, items)
+        self._remember(key, {"appid": appid or 0, "ts": int(time.time())})
+        return appid
+
+    def _remember(self, key, value):
         with self.guard:
-            self.lookup[key] = {"appid": appid or 0, "ts": int(time.time())}
+            self.lookup[key] = value
             try:
                 self.dir.mkdir(parents=True, exist_ok=True)
                 self.lookup_file.write_text(json.dumps(self.lookup, indent=1), "utf-8")
             except OSError:
                 pass
-        return appid
+
+    def _wiki_image_url(self, game):
+        """Adresse de l'image Wikipédia du jeu (mémorisée), ou None."""
+        for name in self.art_names(game):
+            key = "wiki:" + norm_name(name)
+            hit = self.lookup.get(key)
+            if hit and (hit.get("url") or time.time() - hit.get("ts", 0) < RETRY_LOOKUP):
+                if hit.get("url"):
+                    return hit["url"]
+                continue
+            term = urllib.parse.quote(f"{name} video game")
+            data = self.fetch(WIKI_URL.format(term=term))
+            if data is None:
+                return None         # pas de réseau : nouvel essai plus tard
+            try:
+                pages = list(json.loads(data).get("query", {}).get("pages", {}).values())
+            except (ValueError, AttributeError):
+                pages = []
+            url = pick_wiki_image(name, pages)
+            self._remember(key, {"url": url or "", "ts": int(time.time())})
+            if url:
+                return url
+        return None
 
     # ------------------------------------------------------------ image
     def path_for(self, game, kind):
@@ -133,25 +192,39 @@ class ArtResolver:
         if kind not in KINDS:
             return None
         appid = self.steam_appid(game)
-        if not appid:
-            return None
+        if appid:
+            path = self._cached(f"{appid}_{kind}", lambda: self._download(appid, kind))
+            if path:
+                return path
+        if kind == "cover" and game["source"] != "steam":
+            stem = "wiki_" + re.sub(r"[^a-z0-9]+", "-", norm_name(self.art_names(game)[0]))
+            return self._cached(stem + "_cover", lambda: self._download_wiki(game))
+        return None
+
+    def _cached(self, stem, download):
+        """Fichier <stem>.<ext> du cache ; sinon download() une fois (échec retenu une heure)."""
         with self.guard:
-            lock = self.locks.setdefault((appid, kind), threading.Lock())
+            lock = self.locks.setdefault(stem, threading.Lock())
         with lock:
             for ext in (".jpg", ".png", ".webp"):
-                cached = self.dir / f"{appid}_{kind}{ext}"
+                cached = self.dir / f"{stem}{ext}"
                 if cached.is_file():
                     return cached
-            if time.time() - self.misses.get((appid, kind), 0) < RETRY_MISS:
+            if time.time() - self.misses.get(stem, 0) < RETRY_MISS:
                 return None
-            data = self._download(appid, kind)
+            data = download()
             if not data:
-                self.misses[(appid, kind)] = time.time()
+                self.misses[stem] = time.time()
                 return None
             self.dir.mkdir(parents=True, exist_ok=True)
-            path = self.dir / f"{appid}_{kind}{image_ext(data)}"
+            path = self.dir / f"{stem}{image_ext(data)}"
             path.write_bytes(data)
             return path
+
+    def _download_wiki(self, game):
+        url = self._wiki_image_url(game)
+        data = self.fetch(url) if url else None
+        return data if data and image_ext(data) else None
 
     def _download(self, appid, kind):
         for base in CDN_BASES:

@@ -45,6 +45,10 @@ export const SOURCE_LABEL = {
   gog: "GOG",
   ubisoft: "Ubisoft Connect",
   rockstar: "Rockstar",
+  riot: "Riot Games",
+  battlenet: "Battle.net",
+  xbox: "Xbox",
+  app: "Lanceurs",
   custom: "Perso",
 };
 
