@@ -272,9 +272,6 @@ class SessionManager:
         self.client_ip = self.client_id = None
         self.started = self.last_heartbeat = 0.0
         self.end_reason = None
-        # Appelé quand le portable termine lui-même la session (create_app y branche la
-        # fermeture du jeu lancé par ORBIT)
-        self.on_end = None
         threading.Thread(target=self._watchdog, daemon=True).start()
 
     def start(self, client_ip, client_id, cfg):
@@ -299,14 +296,11 @@ class SessionManager:
                 return True
         return False
 
-    def stop(self, reason="arrêt demandé", close_game=False):
+    def stop(self, reason="arrêt demandé"):
         with self.lock:
-            self._stop_locked(reason, close_game)
+            self._stop_locked(reason)
 
-    def _stop_locked(self, reason, close_game=False):
-        """close_game : fermer aussi le jeu. Seulement quand le joueur termine lui-même la
-        session ; une coupure Wi-Fi (portable muet) laisse le jeu ouvert pour qu'il puisse
-        le reprendre."""
+    def _stop_locked(self, reason):
         if not self.procs:
             return
         for name, (p, f) in self.procs.items():
@@ -321,11 +315,6 @@ class SessionManager:
         self.procs.clear()
         self.end_reason = reason
         log(f"[session] arrêtée : {reason}")
-        if close_game and self.on_end:
-            try:
-                self.on_end(reason)
-            except Exception as e:      # la fin de session ne doit jamais échouer à cause du jeu
-                log(f"[session] fermeture du jeu impossible : {e}")
 
     def info(self):
         with self.lock:
@@ -407,11 +396,14 @@ def create_app(cfg, pairing, fingerprint):
         gid = library.current
         if not gid:
             return
-        n = library.stop(gid)
+        try:
+            n = library.stop(gid)
+        except Exception as e:      # la fin de session ne doit jamais échouer à cause du jeu
+            log(f"[jeux] fermeture de {gid} impossible : {e}")
+            return
         library.current = None
         log(f"[jeux] fin de session ({reason}) : {gid} fermé, {n} processus")
 
-    sessions.on_end = close_launched_game
 
     def auth(authorization: str = Header(default="")):
         token = authorization.removeprefix("Bearer ").strip()
@@ -507,8 +499,14 @@ def create_app(cfg, pairing, fingerprint):
         return sessions.info()
 
     @app.post("/session/stop")
-    def session_stop(cid: str = Depends(auth)):
-        sessions.stop("arrêt demandé par le portable", close_game=True)
+    def session_stop(close_game: bool = True, cid: str = Depends(auth)):
+        # close_game : le joueur a terminé lui-même (bouton Accueil, « Terminer ») -> on ferme
+        # le jeu, même si la session était déjà finie (Wi-Fi coupé). Le pont passe
+        # close_game=false quand c'est l'agent qui a mis fin à la session (portable muet) :
+        # le jeu reste alors ouvert pour être repris.
+        sessions.stop("arrêt demandé par le portable")
+        if close_game:
+            close_launched_game("arrêt demandé par le portable")
         return sessions.info()
 
     @app.get("/session")
