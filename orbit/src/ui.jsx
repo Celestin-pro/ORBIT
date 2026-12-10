@@ -48,10 +48,18 @@ export const SOURCE_LABEL = {
   custom: "Perso",
 };
 
-/** Image d'un jeu : image locale (via l'agent) -> image en ligne (Steam) -> couleur + titre. */
+// Si l'image demandée manque, on prend une autre forme d'image du même jeu plutôt que rien
+const ART_FALLBACK = { cover: ["cover", "header"], hero: ["hero", "header", "cover"], header: ["header", "cover"] };
+
+/** Image d'un jeu : image via l'agent (cache Steam ou téléchargée par le PC fixe) -> image en
+ *  ligne (Steam), pour le type demandé puis ses remplaçants -> couleur + titre. */
 export function GameArt({ hostId, game, kind = "cover", className = "", showTitle = true }) {
-  const sources = [artUrl(hostId, game, kind), game.remote_art?.[kind]].filter(Boolean);
+  const sources = (ART_FALLBACK[kind] || [kind])
+    .flatMap((k) => [artUrl(hostId, game, k), game.remote_art?.[k]])
+    .filter((u, n, all) => u && all.indexOf(u) === n);
   const [i, setI] = useState(0);
+  // Nouveau jeu affiché dans le même composant (ex. bannière de l'accueil) : on repart du début
+  useEffect(() => setI(0), [game.id, kind]);
   const src = sources[i];
   return (
     <div className={`art ${className}`} style={{ background: gameColor(game.name) }}>

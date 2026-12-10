@@ -479,7 +479,8 @@ def art(hid: str, gid: str, kind: str):
     path = ART_CACHE / hid / f"{safe}.jpg"
     if not path.exists():
         try:
-            data = cg.agent_for(host_entry(hid)).request_raw(f"/games/{gid}/art/{kind}")
+            # L'agent peut devoir télécharger l'image (CDN Steam) avant de répondre : délai large
+            data = cg.agent_for(host_entry(hid)).request_raw(f"/games/{gid}/art/{kind}", timeout=30)
         except Exception:
             raise HTTPException(404, "pas d'image")
         path.parent.mkdir(parents=True, exist_ok=True)
