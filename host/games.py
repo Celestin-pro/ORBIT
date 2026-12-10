@@ -1,6 +1,7 @@
 """Détection des jeux installés sur le PC fixe + lancement / suivi / arrêt.
 
-Sources : Steam, Epic Games, GOG, Ubisoft Connect, Rockstar Games Launcher,
+Sources : Steam, Epic Games, GOG, Ubisoft Connect, Rockstar Games Launcher, Riot Games,
+Battle.net, Xbox / Microsoft Store, lanceurs Minecraft (Prism, Lunar, Paladium…),
 jeux perso (custom_games.json).
 Chaque jeu a un id stable "<source>:<identifiant>" que l'interface utilise.
 """
@@ -104,17 +105,24 @@ def steam_art(root, appid):
     """Images en cache local de Steam (anciennes et nouvelles dispositions du dossier)."""
     cache = root / "appcache" / "librarycache"
     found = {}
-    wanted = {"cover": "library_600x900", "hero": "library_hero", "logo": "logo", "header": "header"}
-    for kind, stem in wanted.items():
-        old = cache / f"{appid}_{stem}.jpg"
-        if old.exists():
-            found[kind] = str(old)
-            continue
-        sub = cache / str(appid)
-        if sub.is_dir():
-            hits = sorted(sub.rglob(f"{stem}*.jpg")) + sorted(sub.rglob(f"{stem}*.png"))
-            if hits:
-                found[kind] = str(hits[0])
+    # Plusieurs noms possibles par image : Steam nomme maintenant la jaquette verticale
+    # « library_capsule » pour une partie des jeux (ex. MECCHA CHAMELEON).
+    wanted = {"cover": ("library_600x900", "library_capsule"), "hero": ("library_hero",),
+              "logo": ("logo",), "header": ("header", "library_header")}
+    sub = cache / str(appid)
+    for kind, stems in wanted.items():
+        for stem in stems:
+            old = cache / f"{appid}_{stem}.jpg"
+            if old.exists():
+                found[kind] = str(old)
+                break
+            if sub.is_dir():
+                # « library_hero.jpg » avant « library_hero_blur.jpg » : nom exact d'abord
+                hits = [h for ext in ("jpg", "png") for h in sorted(sub.rglob(f"{stem}*.{ext}"))]
+                hits.sort(key=lambda h: (h.stem != stem, len(h.stem)))
+                if hits:
+                    found[kind] = str(hits[0])
+                    break
     return found
 
 
@@ -239,9 +247,197 @@ def rockstar_games():
             continue
         games.append(dict(
             id=f"rockstar:{slug(title)}", name=title, source="rockstar", install_dir=folder,
+            # la clé peut être abrégée (« GTAV Enhanced ») : le dossier porte le nom complet
+            search_names=[Path(folder.rstrip("/\\")).name],
             launch=str(patcher), launch_cmd=[str(patcher), "-launchTitleInFolder", folder],
             local_art={}, remote_art={}, last_played=0,
         ))
+    return games
+
+
+# ============================================================ Riot Games
+RIOT_PRODUCTS = {"league_of_legends": "League of Legends", "valorant": "VALORANT",
+                 "bacon": "Legends of Runeterra", "lion": "2XKO"}
+
+
+def riot_games(root=None):
+    r"""Riot Client : C:\ProgramData\Riot Games\RiotClientInstalls.json donne le client,
+    et chaque jeu installé a un fichier Metadata\<produit>.<branche>\<produit>.<branche>.yaml
+    (clé product_install_full_path). Lancement : RiotClientServices.exe --launch-product=…"""
+    root = root or Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "Riot Games"
+    try:
+        installs = json.loads((root / "RiotClientInstalls.json").read_text("utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return []
+    client = installs.get("rc_default") or installs.get("rc_live")
+    if not client or not Path(client).is_file():
+        return []
+    games = []
+    for meta in sorted((root / "Metadata").glob("*/*.yaml")):
+        m = re.fullmatch(r"([a-z0-9_]+)\.(live)", meta.stem)    # on ignore les branches de test
+        if not m or m.group(1) == "riot_client":
+            continue
+        product, patchline = m.groups()
+        hit = re.search(r'product_install_full_path:\s*"?([^"\r\n]+)', meta.read_text("utf-8", errors="replace"))
+        folder = hit.group(1).strip() if hit else ""
+        if not folder or not Path(folder).is_dir():
+            continue
+        name = RIOT_PRODUCTS.get(product, product.replace("_", " ").title())
+        cmd = [client, f"--launch-product={product}", f"--launch-patchline={patchline}"]
+        games.append(dict(id=f"riot:{product}", name=name, source="riot", install_dir=folder,
+                          launch=client, launch_cmd=cmd, local_art={}, remote_art={}, last_played=0))
+        if product == "league_of_legends":
+            # Teamfight Tactics se joue depuis le client de League of Legends
+            games.append(dict(id="riot:tft", name="Teamfight Tactics", source="riot",
+                              install_dir=folder, launch=client, launch_cmd=cmd,
+                              local_art={}, remote_art={}, last_played=0))
+    return games
+
+
+# ============================================================ programmes installés (Windows)
+UNINSTALL = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+
+
+def uninstall_entries():
+    """Programmes de « Applications installées » : {clé: valeurs}, machine puis utilisateur."""
+    if winreg is None:
+        return {}
+    out = dict(reg_subkeys(winreg.HKEY_LOCAL_MACHINE, UNINSTALL))
+    for k, v in reg_subkeys(winreg.HKEY_CURRENT_USER, UNINSTALL).items():
+        out.setdefault(k, v)
+    return out
+
+
+def exe_from(value):
+    r"""'"C:\x\y.exe",0' -> Path('C:\x\y.exe') si c'est un .exe qui existe, sinon None."""
+    if not value:
+        return None
+    p = str(value).split(",")[0].strip().strip('"')
+    return Path(p) if p.lower().endswith(".exe") and Path(p).is_file() else None
+
+
+# ============================================================ Battle.net
+# --uid de la désinstallation Blizzard -> code de lancement de Battle.net (--exec="launch <code>")
+BNET_CODES = {"prometheus": "Pro", "wow": "WoW", "wow_classic": "WoWC", "fenris": "Fen",
+              "diablo3": "D3", "hs_beta": "WTCG", "heroes": "Hero", "s2": "S2", "s1": "S1",
+              "w3": "W3", "osi": "OSI", "rtro": "RTRO", "anbs": "ANBS", "odin": "ODIN",
+              "viper": "VIPR", "lazarus": "LAZR", "zeus": "ZEUS", "fore": "Fore", "auks": "AUKS"}
+
+
+def battlenet_games(entries=None):
+    entries = uninstall_entries() if entries is None else entries
+    bnet = None
+    for v in entries.values():
+        if v.get("DisplayName") == "Battle.net":
+            bnet = exe_from(v.get("DisplayIcon")) or (
+                Path(v.get("InstallLocation", "")) / "Battle.net.exe" if v.get("InstallLocation") else None)
+    bnet = bnet if bnet and bnet.is_file() else Path(r"C:\Program Files (x86)\Battle.net\Battle.net.exe")
+    if not bnet.is_file():
+        return []
+    games = []
+    for v in entries.values():
+        m = re.search(r"Blizzard Uninstaller\.exe.*--uid=(\S+)", v.get("UninstallString", ""), re.I)
+        folder = v.get("InstallLocation", "")
+        if not m or not v.get("DisplayName") or not folder or not Path(folder).is_dir():
+            continue
+        uid = m.group(1).strip('"')
+        code = BNET_CODES.get(uid)
+        cmd = [str(bnet), f"--exec=launch {code}"] if code else [str(bnet)]
+        games.append(dict(id=f"battlenet:{uid}", name=v["DisplayName"], source="battlenet",
+                          install_dir=folder, launch=str(bnet), launch_cmd=cmd,
+                          local_art={}, remote_art={}, last_played=0))
+    return games
+
+
+# ============================================================ lanceurs Minecraft & co
+# Programmes qui ne passent par aucune boutique : reconnus par leur nom dans « Applications
+# installées ». art_name : nom sous lequel chercher une jaquette (celle de Minecraft ici).
+KNOWN_APPS = {"prism launcher": "Minecraft", "lunar client": "Minecraft", "paladium": "Minecraft",
+              "multimc": "Minecraft", "polymc": "Minecraft", "atlauncher": "Minecraft",
+              "modrinth app": "Minecraft", "badlion client": "Minecraft", "feather launcher": "Minecraft"}
+
+
+def app_games(entries=None):
+    entries = uninstall_entries() if entries is None else entries
+    games, seen = [], set()
+    for v in entries.values():
+        name = v.get("DisplayName", "")
+        key = next((k for k in KNOWN_APPS if k in name.lower()), None)
+        if not key or key in seen:
+            continue
+        exe = exe_from(v.get("DisplayIcon"))
+        if not exe and v.get("InstallLocation"):
+            exes = sorted(Path(v["InstallLocation"]).glob("*.exe"))
+            exe = next((e for e in exes if "unins" not in e.name.lower()), None)
+        if not exe:
+            continue
+        seen.add(key)
+        name = re.sub(r"\s+v?\d+(\.\d+)+.*$", "", name)     # « Lunar Client 3.2.1 » -> « Lunar Client »
+        games.append(dict(id=f"app:{slug(key)}", name=name, source="app",
+                          install_dir=str(exe.parent), launch=str(exe), art_name=KNOWN_APPS[key],
+                          local_art={}, remote_art={}, last_played=0))
+    return games
+
+
+# ============================================================ Xbox / Microsoft Store
+# Les jeux du Microsoft Store et du Game Pass (format GDK) ont un MicrosoftGame.config à la racine
+# de leur paquet. Le Minecraft Launcher est ajouté par son nom de paquet. PowerShell donne le
+# nom affiché (menu Démarrer) et l'identifiant de lancement (AUMID).
+XBOX_PS = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$start = @{}; Get-StartApps | ForEach-Object { $start[$_.AppID] = $_.Name }
+$out = foreach ($p in Get-AppxPackage) {
+  if ($p.IsFramework -or -not $p.InstallLocation) { continue }
+  $cfg = Test-Path (Join-Path $p.InstallLocation 'MicrosoftGame.config')
+  if (-not $cfg -and $p.Name -notmatch '4297127D64EC6|MinecraftUWP') { continue }
+  $m = Get-AppxPackageManifest $p
+  foreach ($a in @($m.Package.Applications.Application)) {
+    $id = "$($p.PackageFamilyName)!$($a.Id)"
+    if ($start[$id]) { [pscustomobject]@{ aumid = $id; name = $start[$id]; dir = $p.InstallLocation } }
+  }
+}
+ConvertTo-Json -Compress -InputObject @($out)
+"""
+XBOX_SKIP = ("xbox", "gaming services", "game bar")
+_xbox_cache = {"at": 0.0, "games": []}
+
+
+def xbox_logo(folder):
+    """Logo carré déclaré dans MicrosoftGame.config, s'il existe."""
+    try:
+        cfg = (Path(folder) / "MicrosoftGame.config").read_text("utf-8", errors="replace")
+    except OSError:
+        return {}
+    for attr in ("Square480x480Logo", "Square150x150Logo", "StoreLogo"):
+        m = re.search(attr + r'="([^"]+)"', cfg)
+        if m and (Path(folder) / m.group(1)).is_file():
+            return {"cover": str(Path(folder) / m.group(1))}
+    return {}
+
+
+def xbox_games(force=False):
+    if os.name != "nt":
+        return []
+    if not force and time.time() - _xbox_cache["at"] < 600:   # PowerShell est lent : 10 min
+        return _xbox_cache["games"]
+    import subprocess
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", XBOX_PS],
+                       capture_output=True, text=True, timeout=60,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        items = json.loads(r.stdout or "[]")
+    except ValueError:
+        items = []
+    games = []
+    for it in items if isinstance(items, list) else [items]:
+        name = it.get("name") or ""
+        if not name or any(w in name.lower() for w in XBOX_SKIP):
+            continue
+        games.append(dict(id=f"xbox:{slug(it['aumid'])}", name=name, source="xbox",
+                          install_dir=it.get("dir", ""), launch=f"shell:AppsFolder\\{it['aumid']}",
+                          launch_cmd=["explorer.exe", f"shell:AppsFolder\\{it['aumid']}"],
+                          local_art=xbox_logo(it.get("dir", "")), remote_art={}, last_played=0))
+    _xbox_cache.update(at=time.time(), games=games)
     return games
 
 
@@ -292,6 +488,7 @@ class Library:
         if force or not self.games or time.time() - self.scanned_at > 60:
             found = []
             for fn in (steam_games, epic_games, gog_games, ubisoft_games, rockstar_games,
+                       riot_games, battlenet_games, app_games, lambda: xbox_games(force),
                        lambda: custom_games(self.custom_store)):
                 try:
                     found += fn()
