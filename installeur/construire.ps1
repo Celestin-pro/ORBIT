@@ -121,7 +121,7 @@ Copy-Item (Join-Path $PSScriptRoot 'hote-config.ps1') $PaquetHote
 Push-Location $PaquetHote
 try {
     Invoke-Commande (Join-Path $PaquetHote 'python\python.exe') @('-s', '-c',
-        'import ast, pathlib; ast.parse(pathlib.Path("agent.py").read_text("utf-8")); import games, security, protocol; print("agent : modules OK")')
+        'import ast, pathlib; ast.parse(pathlib.Path("agent.py").read_text("utf-8")); import art, games, security, protocol; print("agent : modules OK")')
 }
 finally { Pop-Location }
 

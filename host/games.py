@@ -10,6 +10,8 @@ import re
 import time
 from pathlib import Path
 
+from art import KINDS as ART_KINDS
+
 try:
     import winreg
 except ImportError:          # permet de tester le module hors Windows
@@ -308,7 +310,10 @@ class Library:
         out = []
         for g in self.scan().values():
             out.append(dict(id=g["id"], name=g["name"], source=g["source"],
-                            art={k: f"/games/{g['id']}/art/{k}" for k in g["local_art"]},
+                            # cover / hero / header sont toujours annoncées : si le cache Steam
+                            # du PC fixe ne les a pas, l'agent les télécharge (voir art.py).
+                            art={k: f"/games/{g['id']}/art/{k}"
+                                 for k in sorted(set(g["local_art"]) | set(ART_KINDS))},
                             remote_art=g["remote_art"], last_played=g["last_played"]))
         return out
 

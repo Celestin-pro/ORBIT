@@ -40,6 +40,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request  # noqa: E4
 from fastapi.responses import FileResponse  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
+import art as artlib  # noqa: E402
 import games as gamelib  # noqa: E402
 import security  # noqa: E402
 
@@ -385,6 +386,7 @@ def create_app(cfg, pairing, fingerprint):
     app = FastAPI(title="Cloud gaming agent", version=VERSION)
     sessions, installer = SessionManager(), Installer()
     library = gamelib.Library(DATA / "custom_games.json")
+    arts = artlib.ArtResolver(DATA / "art")
     pin_proc = {"p": None}
 
     def auth(authorization: str = Header(default="")):
@@ -503,9 +505,9 @@ def create_app(cfg, pairing, fingerprint):
     @app.get("/games/{game_id}/art/{kind}")
     def game_art(game_id: str, kind: str, cid: str = Depends(auth)):
         g = library.get(game_id)
-        path = g and g["local_art"].get(kind)
-        if not path or not Path(path).is_file():
-            raise HTTPException(404, "pas d'image locale")
+        path = arts.path_for(g, kind) if g else None
+        if not path:
+            raise HTTPException(404, "pas d'image pour ce jeu")
         return FileResponse(path, headers={"Cache-Control": "max-age=86400"})
 
     @app.post("/games/{game_id}/launch")
