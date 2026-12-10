@@ -271,6 +271,9 @@ class SessionManager:
         self.client_ip = self.client_id = None
         self.started = self.last_heartbeat = 0.0
         self.end_reason = None
+        # Appelé à chaque fin de session (arrêt demandé, portable muet, nouvelle session) :
+        # create_app y branche la fermeture du jeu lancé par ORBIT
+        self.on_end = None
         threading.Thread(target=self._watchdog, daemon=True).start()
 
     def start(self, client_ip, client_id, cfg):
@@ -314,6 +317,11 @@ class SessionManager:
         self.procs.clear()
         self.end_reason = reason
         log(f"[session] arrêtée : {reason}")
+        if self.on_end:
+            try:
+                self.on_end(reason)
+            except Exception as e:      # la fin de session ne doit jamais échouer à cause du jeu
+                log(f"[session] fermeture du jeu impossible : {e}")
 
     def info(self):
         with self.lock:
@@ -386,6 +394,19 @@ def create_app(cfg, pairing, fingerprint):
     sessions, installer = SessionManager(), Installer()
     library = gamelib.Library(DATA / "custom_games.json")
     pin_proc = {"p": None}
+
+    def close_launched_game(reason):
+        """Fin de session : on ferme le jeu lancé par ORBIT, pour ne jamais avoir deux jeux
+        ouverts en même temps sur le PC fixe. Un jeu lancé à la main (session « bureau ») n'est
+        pas touché : seul celui que l'agent a lancé est fermé."""
+        gid = library.current
+        if not gid:
+            return
+        n = library.stop(gid)
+        library.current = None
+        log(f"[jeux] fin de session ({reason}) : {gid} fermé, {n} processus")
+
+    sessions.on_end = close_launched_game
 
     def auth(authorization: str = Header(default="")):
         token = authorization.removeprefix("Bearer ").strip()
