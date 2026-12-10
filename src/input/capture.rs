@@ -138,13 +138,16 @@ pub fn bit_xinput(bouton: Button) -> Option<u16> {
 }
 
 /// Boutons SDL transmis à l'hôte (ceux qui ont un équivalent XInput).
-pub const BOUTONS_TRANSMIS: [Button; 15] = [
+///
+/// Le bouton Accueil (`Guide`) n'en fait pas partie : il est réservé au retour à l'accueil
+/// ORBIT (voir `retour_accueil.rs`) et n'est jamais envoyé à l'hôte, où il ouvrirait la
+/// Xbox Game Bar par-dessus le jeu.
+pub const BOUTONS_TRANSMIS: [Button; 14] = [
     Button::South,
     Button::East,
     Button::West,
     Button::North,
     Button::Back,
-    Button::Guide,
     Button::Start,
     Button::LeftStick,
     Button::RightStick,
@@ -305,7 +308,8 @@ mod tests {
                 Axis::TriggerRight => 0,
             },
         );
-        assert_eq!(pad.buttons, bouton_pad::A | bouton_pad::DPAD_LEFT | bouton_pad::GUIDE);
+        // Le bouton Accueil est réservé à ORBIT : il n'apparaît pas dans le paquet.
+        assert_eq!(pad.buttons, bouton_pad::A | bouton_pad::DPAD_LEFT);
         assert_eq!((pad.lx, pad.ly), (1000, 32767));
         assert_eq!((pad.rx, pad.ry), (-2, -32768));
         assert_eq!((pad.lt, pad.rt), (255, 0));

@@ -39,6 +39,15 @@ fn toggle_fullscreen(window: tauri::WebviewWindow) -> Result<(), String> {
     window.set_fullscreen(!full).map_err(|e| e.to_string())
 }
 
+/// Ramène la fenêtre ORBIT au premier plan (fin d'une session : le joueur a quitté la
+/// fenêtre de jeu et doit retrouver l'accueil sans chercher la fenêtre).
+#[tauri::command]
+fn show_main(window: tauri::WebviewWindow) -> Result<(), String> {
+    let _ = window.unminimize();
+    window.show().map_err(|e| e.to_string())?;
+    window.set_focus().map_err(|e| e.to_string())
+}
+
 /// Dossier du pont : à côté de l'appli installée (ressources), sinon le dossier du projet (dev).
 fn bridge_dir(app: &tauri::App) -> PathBuf {
     if let Ok(res) = app.path().resource_dir() {
@@ -103,7 +112,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![bridge_info, toggle_fullscreen])
+        .invoke_handler(tauri::generate_handler![bridge_info, toggle_fullscreen, show_main])
         .run(tauri::generate_context!())
         .expect("erreur au démarrage d'ORBIT");
 }

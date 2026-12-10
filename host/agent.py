@@ -389,6 +389,22 @@ def create_app(cfg, pairing, fingerprint):
     arts = artlib.ArtResolver(DATA / "art")
     pin_proc = {"p": None}
 
+    def close_launched_game(reason):
+        """Le joueur a terminé la session : on ferme le jeu lancé par ORBIT, pour ne jamais
+        avoir deux jeux ouverts en même temps sur le PC fixe. Un jeu lancé à la main n'est pas
+        touché : seul celui que l'agent a lancé est fermé."""
+        gid = library.current
+        if not gid:
+            return
+        try:
+            n = library.stop(gid)
+        except Exception as e:      # la fin de session ne doit jamais échouer à cause du jeu
+            log(f"[jeux] fermeture de {gid} impossible : {e}")
+            return
+        library.current = None
+        log(f"[jeux] fin de session ({reason}) : {gid} fermé, {n} processus")
+
+
     def auth(authorization: str = Header(default="")):
         token = authorization.removeprefix("Bearer ").strip()
         cid = pairing.check(token) if token else None
@@ -483,8 +499,14 @@ def create_app(cfg, pairing, fingerprint):
         return sessions.info()
 
     @app.post("/session/stop")
-    def session_stop(cid: str = Depends(auth)):
+    def session_stop(close_game: bool = True, cid: str = Depends(auth)):
+        # close_game : le joueur a terminé lui-même (bouton Accueil, « Terminer ») -> on ferme
+        # le jeu, même si la session était déjà finie (Wi-Fi coupé). Le pont passe
+        # close_game=false quand c'est l'agent qui a mis fin à la session (portable muet) :
+        # le jeu reste alors ouvert pour être repris.
         sessions.stop("arrêt demandé par le portable")
+        if close_game:
+            close_launched_game("arrêt demandé par le portable")
         return sessions.info()
 
     @app.get("/session")
@@ -512,6 +534,20 @@ def create_app(cfg, pairing, fingerprint):
 
     @app.post("/games/{game_id}/launch")
     def game_launch(game_id: str, cid: str = Depends(auth)):
+        # Un autre jeu lancé par ORBIT est resté ouvert (session coupée par le Wi-Fi) : on le
+        # ferme avant d'en lancer un nouveau. Relancer le même jeu le laisse tel quel.
+        previous = library.current
+        if previous and previous != game_id:
+            try:
+                n = library.stop(previous)
+                log(f"[jeux] {previous} fermé avant de lancer {game_id} : {n} processus")
+            except KeyError:
+                pass
+        elif previous == game_id:
+            g = library.get(game_id)
+            if g and library._game_processes(g):
+                log(f"[jeux] {g['name']} tourne déjà : on reprend la partie")
+                return {"launched": game_id, "name": g["name"], "already_running": True}
         try:
             g = library.launch(game_id)
         except KeyError:

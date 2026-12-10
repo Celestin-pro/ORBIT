@@ -82,7 +82,7 @@ Si `python` n'est pas dans le PATH : variable d'environnement `ORBIT_PYTHON` (ex
 - **Jouer** : l'écran de lancement montre les étapes (réveil, agent, flux, jeu). La vidéo
   s'ouvre dans la fenêtre de streaming (plein écran par défaut, réglable dans Paramètres).
   Ctrl+Alt+Shift+Z capture / rend le clavier et la souris.
-- **Fin** : ferme la fenêtre de streaming (Échap / Q) ou « Terminer la session ».
+- **Fin** : maintiens le bouton Accueil de la manette (Xbox / PS, ou Select + Start), fais Ctrl+Alt+Shift+Q, ferme la fenêtre de streaming ou choisis « Terminer la session ». ORBIT revient au premier plan sur l'accueil.
 - **Réseau** : la vidéo passe par le protocole ORBIT (correction d'erreurs, envoi étalé).
   Le débit réglé est un maximum : le PC fixe le baisse tout seul si le Wi-Fi perd des paquets.
   Réglage conseillé : 12 Mbps, résolution native, Windows et le jeu en 1080p.

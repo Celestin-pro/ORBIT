@@ -57,3 +57,12 @@ export async function toggleFullscreen() {
   if (document.fullscreenElement) return document.exitFullscreen();
   return document.documentElement.requestFullscreen();
 }
+
+/** Remet la fenêtre ORBIT au premier plan (après la fermeture de la fenêtre de jeu). */
+export async function showMainWindow() {
+  if ("__TAURI_INTERNALS__" in window) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke("show_main").catch(() => {});
+  }
+  window.focus();
+}

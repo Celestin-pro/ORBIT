@@ -9,6 +9,7 @@ mod config;
 mod input;
 mod net;
 mod render;
+mod retour_accueil;
 mod stats;
 
 mod video;
@@ -21,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use sdl3::event::{Event, WindowEvent};
+use sdl3::gamepad::Button;
 use sdl3::keyboard::{Keycode, Mod, Scancode};
 
 use crate::config::{Config, OnLoss, Transport};
@@ -29,6 +31,7 @@ use crate::render::d3d11::{Gpu, Pipeline, Presenter, RenderError, hwnd_de};
 use crate::render::letterbox::{Viewport, letterbox};
 use crate::render::nv12::Nv12Pool;
 use crate::render::scene::{DELAI_SIGNAL_PERDU, EtatSignal, Scene, SuiviSignal};
+use crate::retour_accueil::{ComboRetour, DUREE_AIDE};
 use crate::stats::{Echantillonneur, Stats};
 use crate::video::avcodec_decoder::AvcodecD3d11Decoder;
 use crate::video::frame::{DecodedFrame, Mailbox};
@@ -206,9 +209,16 @@ fn executer() -> Result<()> {
     // « En attente du flux… » puis « Signal perdu » après 2 s sans image.
     let mut suivi_signal = SuiviSignal::nouveau();
     let mut etat_affiche = EtatSignal::EnAttente;
+    // Retour à l'accueil ORBIT : bouton Accueil de la manette (ou Select + Start) maintenu.
+    let mut combo_retour = ComboRetour::default();
+    // Le rappel des raccourcis reste affiché quelques secondes après la première image.
+    let mut aide_jusqu_a: Option<Instant> = None;
+    let mut aide_affichee = false;
+    let mut jauge_affichee = false;
 
     log::info!(
-        "Fenêtre prête. Ctrl+Alt+Shift+Q quitter, Ctrl+Alt+Shift+Z souris, F3 stats, F11 plein écran."
+        "Fenêtre prête. Ctrl+Alt+Shift+Q ou bouton Accueil maintenu : retour à l'accueil, \
+         Ctrl+Alt+Shift+Z souris, F3 stats, F11 plein écran."
     );
 
     'boucle: loop {
@@ -236,6 +246,7 @@ fn executer() -> Result<()> {
                         }
                     }
                     WindowEvent::FocusLost => {
+                        combo_retour.relacher_tout();
                         if let Some(entrees) = entrees.as_mut() {
                             entrees.regler_focus(&mut fenetre, false);
                         }
@@ -279,6 +290,28 @@ fn executer() -> Result<()> {
                     }
                 }
 
+                // Boutons du retour à l'accueil : suivis ici, puis transmis comme les autres
+                // (sauf Accueil, que les entrées ne transmettent jamais).
+                Event::GamepadButtonDown { button, .. } | Event::GamepadButtonUp { button, .. } => {
+                    let enfonce = matches!(evenement, Event::GamepadButtonDown { .. });
+                    let maintenant = Instant::now();
+                    match button {
+                        Button::Guide => combo_retour.guide(enfonce, maintenant),
+                        Button::Back => combo_retour.select(enfonce, maintenant),
+                        Button::Start => combo_retour.start(enfonce, maintenant),
+                        _ => {}
+                    }
+                    if let Some(entrees) = entrees.as_mut() {
+                        entrees.traiter(&evenement);
+                    }
+                }
+                Event::GamepadRemoved { .. } => {
+                    combo_retour.relacher_tout();
+                    if let Some(entrees) = entrees.as_mut() {
+                        entrees.traiter(&evenement);
+                    }
+                }
+
                 // Relâchements, souris, manette.
                 _ => {
                     if let Some(entrees) = entrees.as_mut() {
@@ -295,6 +328,20 @@ fn executer() -> Result<()> {
             boite.arreter();
             anyhow::bail!("vidéo : {erreur}");
         }
+
+        // Bouton Accueil (ou Select + Start) tenu assez longtemps : on ferme, bridge.py
+        // termine la session et l'appli ORBIT revient à l'accueil.
+        if combo_retour.declenche(Instant::now()) {
+            log::info!("Retour à l'accueil demandé à la manette.");
+            break 'boucle;
+        }
+        // La jauge se redessine tant que le bouton est tenu, et disparaît au relâchement.
+        let jauge = combo_retour.progression(Instant::now()).is_some();
+        a_redessiner |= jauge || jauge != jauge_affichee;
+        jauge_affichee = jauge;
+        let aide = aide_jusqu_a.is_some_and(|fin| Instant::now() < fin);
+        a_redessiner |= aide != aide_affichee;
+        aide_affichee = aide;
 
         // Une fois par seconde : un seul échantillon pour l'overlay et le journal.
         if let Some(echantillon) = echantillonneur.echantillonner(&stats, Instant::now()) {
@@ -357,6 +404,9 @@ fn executer() -> Result<()> {
                 stats.enregistrer_resolution(image.width, image.height);
             }
             suivi_signal.image_recue(Instant::now());
+            if aide_jusqu_a.is_none() {
+                aide_jusqu_a = Some(Instant::now() + DUREE_AIDE);
+            }
             let etat = suivi_signal.etat(Instant::now());
             if etat != etat_affiche {
                 journaliser_signal(etat_affiche, etat);
@@ -376,12 +426,18 @@ fn executer() -> Result<()> {
                 None => log::debug!("Emplacement {} introuvable au moment du rendu.", image.slot),
             }
         }
-        scene.dessiner(
-            &gpu,
-            &presenter,
-            overlay_visible.then_some(texte_stats.as_slice()),
-            etat_affiche,
-        );
+        // Overlay : jauge du retour à l'accueil, sinon stats (F3), sinon rappel de départ.
+        let lignes_retour = combo_retour
+            .progression(Instant::now())
+            .map(crate::retour_accueil::lignes_progression)
+            .or_else(|| {
+                (aide_affichee && !overlay_visible).then(crate::retour_accueil::lignes_aide)
+            });
+        let overlay = match &lignes_retour {
+            Some(lignes) => Some(lignes.as_slice()),
+            None => overlay_visible.then_some(texte_stats.as_slice()),
+        };
+        scene.dessiner(&gpu, &presenter, overlay, etat_affiche);
 
         let resultat = presenter.presenter();
         a_redessiner = false;

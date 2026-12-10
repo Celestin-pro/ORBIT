@@ -172,6 +172,8 @@ orbit-player.exe --host <IP du PC fixe>
 - `--host` sert aux entrées (destination) et au filtrage du son (seule IP acceptée).
 - Touches réservées : **Ctrl+Alt+Shift+Q** quitter, **Ctrl+Alt+Shift+Z** libérer/capturer la souris,
   **F3** overlay de stats, **F11** plein écran. Ces combinaisons ne sont jamais envoyées à l'hôte.
+- Manette : **bouton Accueil maintenu 0,8 s** (ou Select + Start) = retour à l'accueil ORBIT
+  (même effet que Ctrl+Alt+Shift+Q). Le bouton Accueil n'est jamais transmis à l'hôte.
 
 ---
 

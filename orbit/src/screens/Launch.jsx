@@ -23,7 +23,12 @@ export default function Launch({ hostId, session, onStop, onDismiss }) {
   const pct = steps.length ? Math.round((done / steps.length) * 100) : 0;
 
   useEffect(() => {
-    focusFirst();
+    // Pendant le lancement et le jeu, AUCUN bouton n'a le focus : la manette sert au jeu, et
+    // un appui sur A (pour valider un menu du jeu) ne doit pas annuler la session si la
+    // fenêtre ORBIT a encore le focus. On termine avec le bouton Accueil de la manette (dans
+    // la fenêtre de jeu) ou à la souris.
+    if (phase === "error") focusFirst();
+    else document.activeElement?.blur?.();
   }, [phase]);
 
   // Fin normale : retour automatique au menu
@@ -79,7 +84,10 @@ export default function Launch({ hostId, session, onStop, onDismiss }) {
             <p>
               Le jeu s'affiche dans la fenêtre de streaming. <strong>Ctrl+Alt+Shift+Z</strong> capture ou rend le clavier et la souris.
             </p>
-            <p className="muted">Ferme la fenêtre de streaming (Échap ou Q) ou utilise le bouton ci-dessous pour terminer.</p>
+            <p className="muted">
+              Pour revenir ici : maintiens le <strong>bouton Accueil</strong> de la manette (ou Select + Start), ou fais{" "}
+              <strong>Ctrl+Alt+Shift+Q</strong> au clavier.
+            </p>
           </div>
         )}
 
@@ -95,8 +103,8 @@ export default function Launch({ hostId, session, onStop, onDismiss }) {
 
         <div className="launch-actions">
           {(phase === "starting" || phase === "streaming") && (
-            <button data-nav data-autofocus className="btn btn-ghost" onClick={onStop}>
-              <Glyph k="B" /> {phase === "streaming" ? "Terminer la session" : "Annuler"}
+            <button className="btn btn-ghost" onClick={onStop}>
+              {phase === "streaming" ? "Terminer la session" : "Annuler"}
             </button>
           )}
           {phase === "stopping" && (
