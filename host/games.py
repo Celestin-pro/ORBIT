@@ -366,6 +366,7 @@ def app_games(entries=None):
         if not key or key in seen:
             continue
         name = re.sub(r"\s+(version\s+)?v?\d+(\.\d+)+.*$", "", name, flags=re.I)  # sans n° de version
+        name = re.sub(r"^(uninstall|désinstaller)\s+", "", name, flags=re.I)  # « Uninstall Lunar Client »
         exe = exe_from(v.get("DisplayIcon"))
         # DisplayIcon peut être un dossier (Lunar Client) ; InstallLocation peut être vide
         # (ou un .ico dans le dossier du programme)
