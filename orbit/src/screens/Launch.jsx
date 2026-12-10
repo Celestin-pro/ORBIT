@@ -23,7 +23,11 @@ export default function Launch({ hostId, session, onStop, onDismiss }) {
   const pct = steps.length ? Math.round((done / steps.length) * 100) : 0;
 
   useEffect(() => {
-    focusFirst();
+    // Pendant le lancement et le jeu, AUCUN bouton n'a le focus : la manette sert au jeu, et
+    // un appui sur A (pour valider un menu du jeu) ne doit pas annuler la session si la
+    // fenêtre ORBIT a encore le focus. On termine avec B, ou à la souris.
+    if (phase === "error") focusFirst();
+    else document.activeElement?.blur?.();
   }, [phase]);
 
   // Fin normale : retour automatique au menu
@@ -98,7 +102,7 @@ export default function Launch({ hostId, session, onStop, onDismiss }) {
 
         <div className="launch-actions">
           {(phase === "starting" || phase === "streaming") && (
-            <button data-nav data-autofocus className="btn btn-ghost" onClick={onStop}>
+            <button className="btn btn-ghost" onClick={onStop}>
               <Glyph k="B" /> {phase === "streaming" ? "Terminer la session" : "Annuler"}
             </button>
           )}
