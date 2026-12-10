@@ -105,7 +105,7 @@ fermer la fenêtre vidéo termine la session des deux côtés.
 | PATCH | `/config/video` | oui | `{fps, bitrate_mbps, codec, scale}` |
 | POST | `/install/{orbit-sender\|vigembus\|python-deps}` | oui | lance une installation |
 | GET | `/games?refresh=true` | oui | jeux détectés `[{id, name, source, art, remote_art, last_played}]` |
-| GET | `/games/{id}/art/{cover\|hero\|logo\|header}` | oui | image locale (Steam) |
+| GET | `/games/{id}/art/{cover\|hero\|logo\|header}` | oui | image du jeu : cache Steam du PC, sinon téléchargée une fois depuis le CDN Steam (jeux non-Steam : recherche par nom) et gardée dans `%APPDATA%\CloudGamingAgent\art` |
 | GET | `/games/running` | oui | `{running: id ou null}` |
 | POST | `/games/{id}/launch` | oui | lance le jeu |
 | POST | `/games/{id}/stop` | oui | ferme les processus du jeu |
