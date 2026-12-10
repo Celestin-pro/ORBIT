@@ -245,10 +245,11 @@ def rockstar_games():
         folder = v.get("InstallFolder")
         if title.lower() in ROCKSTAR_NOT_GAMES or not folder or not Path(folder).is_dir():
             continue
+        # la clé peut être abrégée (« GTAV Enhanced ») : le dossier porte le nom complet
+        full = Path(folder.rstrip("/\\")).name
         games.append(dict(
-            id=f"rockstar:{slug(title)}", name=title, source="rockstar", install_dir=folder,
-            # la clé peut être abrégée (« GTAV Enhanced ») : le dossier porte le nom complet
-            search_names=[Path(folder.rstrip("/\\")).name],
+            id=f"rockstar:{slug(title)}", name=full if len(full) > len(title) else title,
+            source="rockstar", install_dir=folder, search_names=[title, full],
             launch=str(patcher), launch_cmd=[str(patcher), "-launchTitleInFolder", folder],
             local_art={}, remote_art={}, last_played=0,
         ))
@@ -257,13 +258,14 @@ def rockstar_games():
 
 # ============================================================ Riot Games
 RIOT_PRODUCTS = {"league_of_legends": "League of Legends", "valorant": "VALORANT",
-                 "bacon": "Legends of Runeterra", "lion": "2XKO"}
+                 "teamfighttactics": "Teamfight Tactics", "bacon": "Legends of Runeterra",
+                 "lion": "2XKO"}
 
 
 def riot_games(root=None):
     r"""Riot Client : C:\ProgramData\Riot Games\RiotClientInstalls.json donne le client,
-    et chaque jeu installé a un fichier Metadata\<produit>.<branche>\<produit>.<branche>.yaml
-    (clé product_install_full_path). Lancement : RiotClientServices.exe --launch-product=…"""
+    et chaque jeu a un fichier Metadata\<produit>.<branche>\<produit>.<branche>.product_settings.yaml
+    (clé product_install_full_path ; le dossier peut ne plus exister, ex. PBE désinstallé). Lancement : RiotClientServices.exe --launch-product=…"""
     root = root or Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "Riot Games"
     try:
         installs = json.loads((root / "RiotClientInstalls.json").read_text("utf-8", errors="replace"))
@@ -274,7 +276,8 @@ def riot_games(root=None):
         return []
     games = []
     for meta in sorted((root / "Metadata").glob("*/*.yaml")):
-        m = re.fullmatch(r"([a-z0-9_]+)\.(live)", meta.stem)    # on ignore les branches de test
+        # « valorant.live.product_settings » ; on ignore les branches de test (pbe)
+        m = re.fullmatch(r"([a-z0-9_]+)\.(live)(?:\.product_settings)?", meta.stem)
         if not m or m.group(1) == "riot_client":
             continue
         product, patchline = m.groups()
@@ -286,11 +289,6 @@ def riot_games(root=None):
         cmd = [client, f"--launch-product={product}", f"--launch-patchline={patchline}"]
         games.append(dict(id=f"riot:{product}", name=name, source="riot", install_dir=folder,
                           launch=client, launch_cmd=cmd, local_art={}, remote_art={}, last_played=0))
-        if product == "league_of_legends":
-            # Teamfight Tactics se joue depuis le client de League of Legends
-            games.append(dict(id="riot:tft", name="Teamfight Tactics", source="riot",
-                              install_dir=folder, launch=client, launch_cmd=cmd,
-                              local_art={}, remote_art={}, last_played=0))
     return games
 
 
@@ -365,14 +363,19 @@ def app_games(entries=None):
         key = next((k for k in KNOWN_APPS if k in name.lower()), None)
         if not key or key in seen:
             continue
+        name = re.sub(r"\s+(version\s+)?v?\d+(\.\d+)+.*$", "", name, flags=re.I)  # sans n° de version
         exe = exe_from(v.get("DisplayIcon"))
-        if not exe and v.get("InstallLocation"):
-            exes = sorted(Path(v["InstallLocation"]).glob("*.exe"))
-            exe = next((e for e in exes if "unins" not in e.name.lower()), None)
+        # DisplayIcon peut être un dossier (Lunar Client) ; InstallLocation peut être vide
+        folders = [f for f in (v.get("InstallLocation"), v.get("DisplayIcon")) if f and Path(f.strip('"')).is_dir()]
+        if not exe and folders:
+            exes = [e for e in sorted(Path(folders[0].strip('"')).glob("*.exe")) if "unins" not in e.name.lower()]
+            # de préférence l'exe dont le nom ressemble au programme (« Lunar Client.exe »)
+            words = name.lower().split()
+            exes.sort(key=lambda e: -sum(w in e.stem.lower() for w in words))
+            exe = exes[0] if exes else None
         if not exe:
             continue
         seen.add(key)
-        name = re.sub(r"\s+v?\d+(\.\d+)+.*$", "", name)     # « Lunar Client 3.2.1 » -> « Lunar Client »
         games.append(dict(id=f"app:{slug(key)}", name=name, source="app",
                           install_dir=str(exe.parent), launch=str(exe), art_name=KNOWN_APPS[key],
                           local_art={}, remote_art={}, last_played=0))
