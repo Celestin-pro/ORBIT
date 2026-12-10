@@ -339,6 +339,8 @@ def battlenet_games(entries=None):
         if not m or not v.get("DisplayName") or not folder or not Path(folder).is_dir():
             continue
         uid = m.group(1).strip('"')
+        if uid.lower() in ("battle.net", "bna") or v["DisplayName"] == "Battle.net":
+            continue                       # le lanceur lui-même, pas un jeu
         code = BNET_CODES.get(uid)
         cmd = [str(bnet), f"--exec=launch {code}"] if code else [str(bnet)]
         games.append(dict(id=f"battlenet:{uid}", name=v["DisplayName"], source="battlenet",
@@ -366,9 +368,12 @@ def app_games(entries=None):
         name = re.sub(r"\s+(version\s+)?v?\d+(\.\d+)+.*$", "", name, flags=re.I)  # sans n° de version
         exe = exe_from(v.get("DisplayIcon"))
         # DisplayIcon peut être un dossier (Lunar Client) ; InstallLocation peut être vide
-        folders = [f for f in (v.get("InstallLocation"), v.get("DisplayIcon")) if f and Path(f.strip('"')).is_dir()]
+        # (ou un .ico dans le dossier du programme)
+        icon = str(v.get("DisplayIcon") or "").split(",")[0].strip().strip('"')
+        cands = [v.get("InstallLocation", "").strip('"'), icon, str(Path(icon).parent) if icon else ""]
+        folders = [Path(f) for f in cands if f and Path(f).is_dir()]
         if not exe and folders:
-            exes = [e for e in sorted(Path(folders[0].strip('"')).glob("*.exe")) if "unins" not in e.name.lower()]
+            exes = [e for e in sorted(folders[0].glob("*.exe")) if "unins" not in e.name.lower()]
             # de préférence l'exe dont le nom ressemble au programme (« Lunar Client.exe »)
             words = name.lower().split()
             exes.sort(key=lambda e: -sum(w in e.stem.lower() for w in words))
@@ -377,7 +382,8 @@ def app_games(entries=None):
             continue
         seen.add(key)
         games.append(dict(id=f"app:{slug(key)}", name=name, source="app",
-                          install_dir=str(exe.parent), launch=str(exe), art_name=KNOWN_APPS[key],
+                          install_dir=str(exe.parent), launch=str(exe), launch_cmd=[str(exe)],
+                          art_name=KNOWN_APPS[key],
                           local_art={}, remote_art={}, last_played=0))
     return games
 
@@ -436,8 +442,11 @@ def xbox_games(force=False):
         name = it.get("name") or ""
         if not name or any(w in name.lower() for w in XBOX_SKIP):
             continue
+        # Les jeux GDK ont aussi leurs exe dans <lecteur>:\XboxGames\<nom>\Content
+        extra = [str(d) for d in (Path(f"{c}:\\XboxGames") / name / "Content" for c in "CDEFGH")
+                 if d.is_dir()]
         games.append(dict(id=f"xbox:{slug(it['aumid'])}", name=name, source="xbox",
-                          install_dir=it.get("dir", ""), launch=f"shell:AppsFolder\\{it['aumid']}",
+                          install_dir=it.get("dir", ""), extra_dirs=extra, launch=f"shell:AppsFolder\\{it['aumid']}",
                           launch_cmd=["explorer.exe", f"shell:AppsFolder\\{it['aumid']}"],
                           local_art=xbox_logo(it.get("dir", "")), remote_art={}, last_played=0))
     _xbox_cache.update(at=time.time(), games=games)
@@ -536,16 +545,28 @@ class Library:
         return g
 
     def _game_processes(self, g):
+        """Processus du jeu : ceux dont l'exe est dans un de ses dossiers, plus tous leurs
+        descendants (ex. le Java lancé par Prism Launcher ou Paladium, installé ailleurs)."""
         import psutil
-        root = os.path.normcase(os.path.abspath(g["install_dir"])) if g["install_dir"] else None
-        if not root or len(root) < 8:      # évite de considérer "C:\" comme un dossier de jeu
+        roots = []
+        for d in [g["install_dir"]] + list(g.get("extra_dirs", [])):
+            r = os.path.normcase(os.path.abspath(d)) if d else ""
+            if len(r) >= 8:                # évite de considérer "C:\" comme un dossier de jeu
+                roots.append(r + os.sep)
+        if not roots:
             return []
-        procs = []
+        procs = {}
         for p in psutil.process_iter(["exe"]):
             exe = p.info.get("exe")
-            if exe and os.path.normcase(exe).startswith(root + os.sep):
-                procs.append(p)
-        return procs
+            if exe and os.path.normcase(exe).startswith(tuple(roots)):
+                procs[p.pid] = p
+        for p in list(procs.values()):
+            try:
+                for child in p.children(recursive=True):
+                    procs.setdefault(child.pid, child)
+            except psutil.Error:
+                pass
+        return list(procs.values())
 
     def running(self):
         """Jeu en cours : Steam le dit directement, sinon on cherche un processus

@@ -36,6 +36,8 @@ CDN_BASES = (
 SEARCH_URL = "https://store.steampowered.com/api/storesearch/?term={term}&l=english&cc=US"
 DETAILS_URL = "https://store.steampowered.com/api/appdetails?appids={appid}&filters=basic"
 # pilicense=any : les jaquettes sont des images non libres, exclues par défaut par l'API
+WIKI_TITLE_URL = ("https://en.wikipedia.org/w/api.php?action=query&format=json&redirects=1"
+                  "&titles={term}&prop=pageimages&piprop=thumbnail&pithumbsize=600&pilicense=any")
 WIKI_URL = ("https://en.wikipedia.org/w/api.php?action=query&format=json&redirects=1"
             "&generator=search&gsrlimit=5&gsrsearch={term}&prop=pageimages"
             "&piprop=thumbnail&pithumbsize=600&pilicense=any")
@@ -50,9 +52,14 @@ def norm_name(name):
     return " ".join(re.findall(r"[a-z0-9]+", name))
 
 
+EDITION_WORDS = {"enhanced", "legacy", "remastered", "remaster", "definitive", "complete", "deluxe",
+                 "ultimate", "standard", "gold", "goty", "game", "of", "the", "year", "edition",
+                 "anniversary", "directors", "cut", "hd", "redux"}
+
+
 def pick_steam_app(name, items):
     """Choisit, dans les résultats de recherche de la boutique, le jeu qui porte ce nom.
-    Nom identique d'abord ; sinon un titre qui commence par ce nom suivi de mots sans chiffre
+    Nom identique d'abord ; sinon ce nom suivi seulement de mots d'édition
     (ex. « Grand Theft Auto V » -> « Grand Theft Auto V Enhanced »). Rien sinon : mieux vaut pas d'image qu'une mauvaise."""
     wanted = norm_name(name)
     if not wanted:
@@ -63,23 +70,32 @@ def pick_steam_app(name, items):
             return int(it["id"])
     for it in apps:
         other = norm_name(it.get("name", ""))
-        # Le reste du titre ne doit pas contenir de chiffre : « Far Cry » ne doit pas devenir
-        # « Far Cry 5 », mais « Grand Theft Auto V » peut devenir « … V Enhanced ».
-        if other.startswith(wanted + " ") and not re.search(r"\d", other[len(wanted):]):
+        # Le reste du titre ne peut être qu'un mot d'édition : « Grand Theft Auto V » peut devenir
+        # « … V Enhanced », mais « Minecraft » ne doit pas devenir « Minecraft Legends ».
+        if other.startswith(wanted + " ") and set(other[len(wanted):].split()) <= EDITION_WORDS:
             return int(it["id"])
     return None
 
 
 def pick_wiki_image(name, pages):
     """Parmi les articles trouvés (dans l'ordre de la recherche), le premier dont le titre
-    commence par le nom du jeu et qui a une image. « Overwatch » -> « Overwatch 2 » accepté."""
+    porte le nom du jeu et qui a une image ; à défaut le nom suivi d'un numéro
+    (« Overwatch » -> « Overwatch 2 »)."""
     wanted = norm_name(name)
     if not wanted:
         return None
+    found = []
     for page in sorted(pages, key=lambda p: p.get("index", 0)):
         title = norm_name(re.sub(r"\(.*?\)", "", page.get("title", "")))
         thumb = (page.get("thumbnail") or {}).get("source")
-        if thumb and (title == wanted or title.startswith(wanted + " ")):
+        if thumb:
+            found.append((title, thumb))
+    for title, thumb in found:
+        if title == wanted:
+            return thumb
+    for title, thumb in found:
+        # suite autorisée : un numéro seul (« Overwatch 2 »), jamais un autre jeu (« Minecraft Legends »)
+        if title.startswith(wanted + " ") and re.fullmatch(r"\d+|[ivx]+", title[len(wanted) + 1:]):
             return thumb
     return None
 
@@ -136,7 +152,7 @@ class ArtResolver:
         return None
 
     def _steam_lookup(self, name):
-        key = norm_name(name)
+        key = "steam2:" + norm_name(name)
         hit = self.lookup.get(key)
         if hit and (hit.get("appid") or time.time() - hit.get("ts", 0) < RETRY_LOOKUP):
             return hit.get("appid") or None
@@ -163,21 +179,28 @@ class ArtResolver:
     def _wiki_image_url(self, game):
         """Adresse de l'image Wikipédia du jeu (mémorisée), ou None."""
         for name in self.art_names(game):
-            key = "wiki:" + norm_name(name)
+            key = "wiki2:" + norm_name(name)
             hit = self.lookup.get(key)
             if hit and (hit.get("url") or time.time() - hit.get("ts", 0) < RETRY_LOOKUP):
                 if hit.get("url"):
                     return hit["url"]
                 continue
-            term = urllib.parse.quote(f"{name} video game")
-            data = self.fetch(WIKI_URL.format(term=term))
-            if data is None:
-                return None         # pas de réseau : nouvel essai plus tard
-            try:
-                pages = list(json.loads(data).get("query", {}).get("pages", {}).values())
-            except (ValueError, AttributeError):
-                pages = []
-            url = pick_wiki_image(name, pages)
+            url = None
+            # 1. l'article qui porte exactement ce nom ; 2. une recherche « <nom> video game »
+            for tpl, term in ((WIKI_TITLE_URL, name), (WIKI_URL, f"{name} video game")):
+                data = self.fetch(tpl.format(term=urllib.parse.quote(term)))
+                if data is None:
+                    return None     # pas de réseau : nouvel essai plus tard
+                try:
+                    pages = list(json.loads(data).get("query", {}).get("pages", {}).values())
+                except (ValueError, AttributeError):
+                    pages = []
+                if tpl is WIKI_TITLE_URL:
+                    # après une redirection (VALORANT -> Valorant), le titre peut différer
+                    pages = [dict(pg, title=name) for pg in pages if "missing" not in pg]
+                url = pick_wiki_image(name, pages)
+                if url:
+                    break
             self._remember(key, {"url": url or "", "ts": int(time.time())})
             if url:
                 return url
@@ -197,7 +220,7 @@ class ArtResolver:
             if path:
                 return path
         if kind == "cover" and game["source"] != "steam":
-            stem = "wiki_" + re.sub(r"[^a-z0-9]+", "-", norm_name(self.art_names(game)[0]))
+            stem = "wiki2_" + re.sub(r"[^a-z0-9]+", "-", norm_name(self.art_names(game)[0]))
             return self._cached(stem + "_cover", lambda: self._download_wiki(game))
         return None
 
